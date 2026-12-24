@@ -26,6 +26,23 @@ Stop with `docker compose down`. The named volume preserves the database; do not
 
 **Keep this preview on loopback.** It uses HTTP and bearer secrets, without TLS or separate parent accounts. Do not publish the port on your LAN or the internet. Only run it on a trusted development machine, isolated from untrusted containers. Hardened network access and signed installers are future work.
 
+Hub startup secures an owned data directory to `0700` and its database to `0600` before opening SQLite, including existing Docker volumes. New databases are created with mode `0600`. Symlinks, multiply linked files, unowned storage and untrusted writable ancestors are rejected. The sole symlink exception is macOS's root-owned `/var` → `/private/var` system alias under a protected root directory; every canonical storage ancestor is still checked. Existing keys and household state are preserved. Storage initialization requires Linux or macOS filesystem permissions.
+
+## Offline local backup
+
+Stop the Hub before backing up. On a trusted Linux or macOS host with a local filesystem, use the local `hub` binary and the existing data directory:
+
+```sh
+mkdir -m 700 "$HOME/omanest-backups"
+OMANEST_DATA=/path/to/existing/data hub backup "$HOME/omanest-backups/hub-backup.db"
+```
+
+The command uses a SQLite-native snapshot, starts no HTTP server and makes no network requests. It requires an existing Hub database and an existing destination parent directory owned by the current user with mode `0700`, under trusted ancestors. It does not create directories or change their permissions. Use a local filesystem supporting Unix permissions and hard links. On macOS, ACL access grants and unrecognized ACL entries are rejected; deny-only entries with named user/group principals or canonical UUID principals are accepted. The system `/bin/ls` must be available. Unsupported platforms or filesystem operations fail closed. Existing destinations, including symlinks, are never overwritten; choose a new filename each time. A successful backup is a `0600` file; temporary snapshot files are removed on failure.
+
+**The backup is unencrypted and contains the parent key and household data. Protect it as a secret.** Keep it out of repositories, logs, issues and shared or cloud-synced directories. This is a local preview backup command, not a production recovery flow. Restoration is tested using isolated temporary copies; there is no restore CLI, encrypted backup or recovery kit yet. The preview remains loopback-only.
+
+Success requires syncing the snapshot bytes, publishing without overwriting, removing the temporary name and syncing the parent directory. If finalization fails after publication, the command reports failure and retains the destination with uncertain crash durability. Preserve that file and retry with a new destination filename.
+
 ## Local API
 
 Use JSON bodies and `Authorization: Bearer <key>` for parent calls. Device calls require the device token instead. Do not log either credential.

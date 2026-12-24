@@ -46,6 +46,15 @@ func main() {
 	if dir == "" {
 		dir = "data"
 	}
+	if len(os.Args) > 1 && os.Args[1] == "backup" {
+		if len(os.Args) != 3 {
+			log.Fatal("usage: hub backup <destination>")
+		}
+		if err := backupHub(dir, os.Args[2]); err != nil {
+			log.Fatal("backup failed; destination may exist with uncertain durability; check the existing database and private destination directory")
+		}
+		return
+	}
 	h, err := openHub(dir)
 	if err != nil {
 		log.Fatal(err)
@@ -56,7 +65,7 @@ func main() {
 		return
 	}
 	if len(os.Args) != 1 {
-		log.Fatal("usage: hub [key]")
+		log.Fatal("usage: hub [key | backup <destination>]")
 	}
 	addr := os.Getenv("OMANEST_LISTEN")
 	if addr == "" {
