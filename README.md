@@ -1,5 +1,7 @@
 # OmaNest Hub
 
+[Full OmaNest plan](PLAN.md) · Release 1 scope, architecture, rollout and acceptance tests.
+
 A local development server for OmaNest, an independent parental control project for Omarchy. Set up profiles, assign multiple children to one computer and test the device protocol. Built with Go, SQLite and embedded browser assets.
 
 **This is a server preview, not a working parental control system.** No Omarchy agent, installer, account mapping or on-device enforcement is included. Acknowledgement is a test client’s report, not proof of enforcement. Use fictional data.
