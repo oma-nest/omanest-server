@@ -62,6 +62,8 @@ To edit, include the existing `id` and current `revision` with the full writable
 
 ## Development
 
+GitHub Actions checks Go formatting, runs race tests and vet on pull requests and branch pushes, and validates Docker Compose and builds the Docker image on Linux.
+
 ```sh
 go test -race ./...
 go vet ./...
