@@ -1,0 +1,14 @@
+services:
+  hub:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OMANEST_PORT:-8787}:8787"
+    volumes:
+      - household:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  household:

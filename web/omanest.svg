@@ -1,0 +1,18 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024" role="img" aria-labelledby="title desc">
+  <title id="title">OmaNest</title>
+  <desc id="desc">Three eggs in a woven mint nest on a deep navy background.</desc>
+  <rect width="512" height="512" fill="#101A29"/>
+  <defs>
+    <path id="egg" d="M0 -68C25 -68 53 -19 53 13C53 44 30 65 0 65S-53 44 -53 13C-53 -19 -25 -68 0 -68Z"/>
+  </defs>
+  <use xlink:href="#egg" x="256" y="185" fill="#FFBE62"/>
+  <g fill="#F1F8ED">
+    <use xlink:href="#egg" transform="translate(146 207) rotate(-28) scale(.83)"/>
+    <use xlink:href="#egg" transform="translate(366 207) rotate(28) scale(.83)"/>
+  </g>
+  <g stroke="#101A29" stroke-width="14" stroke-linejoin="round">
+    <path fill="#40C7A5" d="M65 208Q139 229 246 275L302 329L219 356Q111 412 65 208Z"/>
+    <path fill="#7AF1C2" d="M447 208Q431 303 357 348Q298 388 198 403Q137 380 111 323Q219 310 302 269Q386 227 447 208Z"/>
+    <path fill="#40C7A5" d="M65 208Q88 259 161 294Q232 327 375 352Q334 405 256 412Q95 392 65 208Z"/>
+  </g>
+</svg>
