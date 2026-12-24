@@ -8,6 +8,8 @@ Build the self-hosted parent dashboard and device API here. Read `README.md` and
 
 ## Working agreement
 
+- Use a separate branch and open a pull request for every change, including documentation. Never commit or push directly to `main` or `master`. Leave merging to the maintainer.
+
 - Inspect status and existing changes before editing. Preserve unrelated work. Keep each change small, with tests and documentation appropriate to the feature.
 - Never use real child information in tests, issues, public commits or screenshots. No keylogging, screenshots of child activity or collection of full browsing histories.
 - Distinguish planned behavior from verified functionality. Report the commands run, what passed and anything not checked. Keep the project MIT licensed.

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OmaNest Hub</title><link rel="icon" href="/omanest.svg"><link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<header><div class="bar"><div class="brand"><img src="/omanest.svg" alt="">OmaNest <span>Hub</span></div>
+<div class="actions"><span class="badge">Local preview</span><button id="logout" hidden>Lock</button></div></div></header>
+<main>
+<section id="access">
+  <img src="/omanest.svg" alt="" width="100" height="100">
+  <p class="eyebrow">Parent dashboard</p><h1>Unlock your Hub</h1>
+  <p>Manage screen time, approved apps and websites for each child, including on shared computers.</p>
+  <form id="login"><label>Parent key<input required type="password" id="key" autocomplete="off" spellcheck="false" placeholder="Paste your private key"></label><button class="primary">Unlock dashboard</button></form>
+  <p id="loginError" role="alert"></p>
+  <details open><summary>Where do I find my key?</summary><p>In the server folder, run this command on the host. Keep the result private.</p><div class="command"><code>docker compose exec hub /hub key</code><button id="copy">Copy</button></div></details>
+</section>
+<section id="home" hidden>
+ <div class="row"><div><p class="eyebrow">Parent dashboard</p><h1>Your household</h1></div><button id="refresh">Refresh</button></div>
+ <p class="notice">This build saves rules and serves them to test clients. It does not restrict a computer yet.</p>
+ <p role="status" id="status"></p>
+ <div class="row"><h2>Child profiles <small id="nProfiles"></small></h2><button class="primary" id="addProfile">+ Add child</button></div>
+ <div id="profiles"></div>
+ <div class="row"><h2>Computers <small id="nDevices"></small></h2><button id="addDevice">+ Add computer</button></div>
+ <div id="devices"></div>
+</section>
+</main>
+<dialog id="edit"><form id="editor">
+ <div class="row"><h2 id="title">Profile</h2><button type="button" id="close" aria-label="Close">×</button></div>
+ <label>Name<input id="name" maxlength="40" required autocomplete="off"></label>
+ <fieldset id="rules"><div class="pair"><label>Minutes per day<input id="minutes" type="number" required min="1" max="1440"></label><label>Desktop<select id="layout"><option value="guided">Guided</option><option value="standard">Standard</option></select></label></div>
+ <label>Allowed app IDs<textarea id="apps" placeholder="drawing, managed-browser"></textarea></label>
+ <label>Allowed websites<textarea id="hosts" placeholder="school.example, library.example"></textarea></label>
+ <p>Separate entries with commas or new lines. Use exact hostnames without paths. Empty lists allow nothing.</p></fieldset>
+ <fieldset id="assign"><legend>Choose one or more children</legend><div id="choices"></div></fieldset>
+ <p id="error" role="alert"></p><button class="primary" id="save">Save changes</button>
+</form></dialog>
+<dialog id="invite"><h2>Pair a test client</h2><p>This one-time invitation expires in 10 minutes. A new invitation replaces it. Keep it private.</p><label>Invitation<input id="secret" readonly></label><p>The Omarchy installer is not available yet. Use the enrollment API in the README.</p><button id="done">Done</button></dialog>
+</body></html>
