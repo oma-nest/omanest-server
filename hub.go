@@ -11,8 +11,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -36,10 +34,11 @@ func randomKey() string {
 }
 
 func openHub(dir string) (*hub, error) {
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	path, err := prepareHubStorage(dir)
+	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(dir, "hub.db"))
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, err
 	}
