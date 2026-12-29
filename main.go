@@ -48,6 +48,11 @@ func main() {
 	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "bindings-approve", "bindings-inspect", "bindings-revoke":
+			if err := runBindingCLI(dir, os.Args[1:], os.Stdin, os.Stdout); err != nil {
+				log.Fatal("Local binding command failed; check command, parent key, claim, enrollment and current revisions")
+			}
+			return
 		case "setup-code", "claim", "login", "logout":
 			if err := runParentCLI(dir, os.Args[1:], os.Stdin, os.Stdout); err != nil {
 				log.Fatal("Local parent command failed; check command, credentials, claim status and time zone")

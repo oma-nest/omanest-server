@@ -4,7 +4,7 @@
 
 A local development server for OmaNest, an independent parental control project for Omarchy. Set up profiles, assign multiple children to one computer and test the device protocol. Built with Go, SQLite and embedded browser assets.
 
-**This is a server preview, not a working parental control system.** No Omarchy agent, installer, account mapping or on-device enforcement is included. Acknowledgement is a test client’s report, not proof of enforcement. Use fictional data.
+**This is a server preview, not a working parental control system.** No Omarchy agent, installer, authenticated OS account mapping or on-device enforcement is included. Local parent approval of asserted numeric UIDs is available below; it does not authenticate accounts. Acknowledgement is a test client’s report, not proof of enforcement. Use fictional data.
 
 ## Start with Docker Compose
 
@@ -81,13 +81,56 @@ The additive `parent_access` table preserves the legacy parent key and the exact
 
 All parent routes recheck authorization after reading the body and acquiring the handler lock, inside the same SQLite transaction used for household state. Parent `GET /api/state` reads both state and `timeZone` through that transaction and completes it before sending household data. Tests pause GET after its early authorization check, commit claim, logout or session replacement through an independent CLI database connection, then resume: all six cases across DELETE and WAL journal modes return 401 with only an error body. Additional tests verify a shared authorization/state/time-zone snapshot and error-only responses for a busy database or cancellation before the transaction or after its authorization check. In WAL mode, a transition committed after the read snapshot begins can coexist with a successful GET of that already-authorized snapshot; a subsequent request observes the transition.
 
-For parent POST requests, a concurrent CLI claim, logout or session replacement cannot commit and then be followed by a successful mutation authorized from the older database snapshot. SQLite lock, snapshot and commit failures reject the request without saving changes; the server does not retry a stale authorization decision. Device routes retain their existing behavior.
+For parent POST requests, a concurrent CLI claim, logout or session replacement cannot commit and then be followed by a successful mutation authorized from the older database snapshot. SQLite lock, snapshot and commit failures reject the request without saving changes; the server does not retry a stale authorization decision. Enrollment and device acknowledgements also transact their household reads and writes, preventing them from overwriting an independent parent change from a stale snapshot. Their existing request and response formats are unchanged.
 
 Losing a copied key does not require erasing the household: a trusted local operator with access to the existing database can retrieve it with `hub key`. Losing both database access and the key leaves no supported login/recovery path; losing the database without a backup loses household data too. A leaked key remains sensitive: before claim it grants HTTP access, and after claim it remains the CLI login secret. Anyone with access to the private volume, backups or Docker can retrieve it and mint sessions. Logout does not rotate this stored key. Protect those resources; there is no key-rotation command or production recovery mechanism here.
 
 This remains a local preview, not production password authentication or recovery: it relies on trusted local database access, stores a retrievable key, and provides no separate parent password accounts, password reset or recovery kit. Existing households expose an empty `timeZone` in parent `GET /api/state` until claimed. The stored time zone is metadata only: there is no time-zone edit UI, schedule enforcement or device-policy format change. The dashboard's **Lock** button clears page memory; use the CLI to revoke a session.
 
 Keep the existing loopback publication and trusted-container restrictions. HTTP parent API requests still use bearer credentials. This work does not enable LAN access, HTTPS onboarding, recovery kits or production parent accounts; those Stage 1/network gates remain open.
+
+## Local parent-approved UID assignments (#240 preview)
+
+A trusted local operator can approve a complete set of `(device ID, asserted numeric UID, assigned profile ID)` mappings. **The Hub cannot verify that a UID exists, belongs to a non-admin account, or still identifies the same OS account. A UID here is only an asserted numeric value until a protected client authenticates it.** There is no client service integration, OS privilege check, session authentication or enforcement. The sibling client's prospective account-binding types are not constructed from this preview.
+
+All three commands require the existing database, a claimed household (`time_zone` set), and the preserved parent key **only through stdin**. A dashboard session or device token cannot authorize them. Run the local binary on a trusted terminal with shell tracing disabled. The commands open no listener and make no network requests. Use the same `OMANEST_DATA` directory as the Hub. Never put the key in arguments, environment variables, URLs, logs or shell history. Inspection prints household mapping data: keep that output private too.
+
+| Command | Behavior |
+| --- | --- |
+| `hub bindings-inspect <device-id>` | Prints one JSON snapshot containing only that device's complete current approvals and current revisions. Requires an existing device; also works for a revoked device, returning no current approvals. |
+| `hub bindings-approve <device-id> <policy-revision> <expected-approval-revision> <uid> <profile-id> <profile-revision> [<uid> <profile-id> <profile-revision> ...]` | Atomically replaces the device's entire approval set with 1–100 mappings. Omitted mappings are removed. Requires current enrollment, the exact current device policy revision, and each profile's exact current revision and membership in that device's assigned profiles. Prints nothing. |
+| `hub bindings-revoke <device-id> <expected-approval-revision>` | Atomically removes all approvals for that device and advances its approval revision. Works even after device revocation or a policy edit. Prints nothing. To remove only one mapping, approve the complete remaining set instead. |
+
+For example, with fictional data and tracing disabled:
+
+```sh
+# device_id and profile_id are nonsecret opaque IDs from the parent dashboard/API.
+# Replace the example revisions with the currently inspected values.
+hub key | hub bindings-inspect "$device_id"
+hub key | hub bindings-approve "$device_id" 1 0 1001 "$profile_id" 1
+hub key | hub bindings-inspect "$device_id"
+hub key | hub bindings-revoke "$device_id" 1
+```
+
+Use `policyRevision` and `approvalRevision` from inspection; obtain each profile revision from the existing parent state. Revision `0` means no approval has yet been stored. Commands reject stale input, including a competing parent's approval/revocation, rather than merging or retrying it. UIDs must be canonical decimal integers from `1` through `4294967295`; this is a numeric wire bound, **not** a claim that every value is a valid OS login. Revisions use canonical decimal integers up to `9007199254740991`, with positive policy/profile revisions. Duplicate UIDs or duplicate profile IDs within one device are rejected. Different devices may reuse the same numeric UID or profile. Unknown devices, missing/unassigned profiles, incomplete argument triples, extra arguments and invalid credentials fail without echoing input.
+
+The additive `uid_approvals` table lives in the same protected SQLite database; migration preserves household bytes, the parent key and parent access data. Approvals pin the exact device policy revision, each profile revision, and the current enrollment token digest internally. Every successful edit of that device or any assigned profile invalidates its entire approval set, even a name-only edit. Device revocation invalidates it too; re-enrollment does not reactivate it. Inspect, review and explicitly approve again. Unrelated devices retain their approvals. An invalidated set keeps a revision tombstone and returns `approved: false` with `assignments: []`; stale rows are never presented as usable approvals. SQLite transactions fence independent CLI and HTTP writers and commit invalidation with policy/device changes. Busy databases and stale write snapshots fail without automatic retry; inspect fresh state before retrying manually.
+
+An enrolled device may use **`GET /api/uid-approvals`** with its own device bearer token. It takes no query parameters or device ID and returns the same snapshot shape as local inspection:
+
+```json
+{"snapshotVersion":1,"deviceId":"synthetic-device","policyRevision":1,"approvalRevision":1,"approved":true,"assignments":[{"uid":1001,"profileId":"synthetic-profile","profileRevision":1}]}
+```
+
+This is the complete set for that authenticated device, not a delta. `policyRevision` is the current device revision; `approvalRevision` changes on approval, explicit revocation, or invalidation of an active set. It is independent of `snapshotVersion` and schema-1 policy revisions. No approval history or sibling device mapping is returned. Parent keys/sessions are rejected here. Non-GET methods return 405; `/api/bindings-approve` and `/api/bindings-revoke` always return 403. No HTTP route accepts assignment input or grants approvals; existing parent policy/device edits can only invalidate them. Authentication, enrollment, claim, policy and approval reads share one SQLite snapshot, completed before response data is emitted. A read overlapping a later committed change can return its already-authorized snapshot; the next request sees the change. `Cache-Control: no-store` does not recall downloaded data.
+
+`TestBindingsGETOverlappingDeviceTransition` characterizes that boundary deterministically in WAL mode: after SQLite has read GET's household row, an independent Hub connection commits device revocation, or revocation followed by re-enrollment with a replacement token, before GET reads approvals. The overlapping GET returns 200 with exactly the old token's complete, previously authorized device snapshot, including its old approval revision. It does not mix in the later tombstone or sibling mappings. A subsequent GET with the old token returns an error-only 401; the replacement token receives 200 with `approved: false`, empty assignments and the invalidation revision. The sibling's exact approval snapshot remains unchanged. This is snapshot consistency, not a guarantee that revocation cancels an already-started read or recalls its response.
+
+`TestBindingsMigrationFromPrevious236Copy` archives the actual #236 source commit `bd5b06e7944572d9e1b501bfbecf6083b5dc4f0a`, generates two fictional enrolled devices and a claimed household using that implementation, closes it and makes an offline backup. The current code opens a separate byte-for-byte copy and must preserve the exact parent key, household bytes and all parent-access values while creating an empty `uid_approvals` table. Local inspection grants neither device approvals; subsequent re-enrollment and device GET still grant none. No database or credentials are checked in. The historical helper runs in an owned random directory under `~/.hermes/cache/scratch` with a 120-second bound. This test requires the pinned Git history and Go; source-only exports (including the Docker build context) and shallow checkouts without that commit explicitly skip it, without fetching anything. Run it from a checkout containing that commit to verify historical migration. The older table-drop simulation has been removed.
+
+**This unsigned HTTP response is not authentic on an untrusted network.** It supplies neither protected client provenance nor durable anti-rollback history. `/api/policy` remains schema 1 without UID mappings. No client transport/service adapter, TLS, account provisioning, admin detection, UID-reuse protection, offline enforcement or durable freshness anchor is implemented. Keep the preview on loopback.
+
+**UNRESOLVED PRODUCTION BLOCKER inherited from #236: whole-database backup restore rolls back assignments, approval revisions and revocations too.** An old backup can restore a replaced UID mapping, a revoked approval, an old policy and a revoked device token together. The tombstone prevents supported edits followed by a household-state-only rollback from resurrecting approvals while the current approval table remains intact; it is not an external freshness anchor. Do not use this preview in production or treat a restored database as honoring later revocations. `TestBindingsRestoreRollbackProductionBlocker` uses actual offline backups and isolated restored copies to demonstrate all four cases. A passing test confirms this vulnerability. No restore fix or fake database-only durable anchor has been added.
 
 ## Offline local backup
 
@@ -120,6 +163,7 @@ Use JSON bodies and `Authorization: Bearer <credential>` for parent calls: the l
 | `POST /api/invite` | Parent | Send device `id`; returns a single-use `invite` valid for 10 minutes. Replaces prior unused invitation. |
 | `POST /api/enroll` | Invitation | Send `invite` without bearer header; receive `deviceId` and `token` once. Treat the invitation like a password. |
 | `GET /api/policy` | Device | Current `schemaVersion`, `deviceId`, `revision` and assigned `profiles` only |
+| `GET /api/uid-approvals` | Device, claimed household | Separate read-only UID approval preview for the authenticated device; no query parameters, no schema-1 change, no network authenticity guarantee |
 | `POST /api/ack` | Device | Send `revision` after applying the policy. On 409 fetch the newest policy. |
 | `POST /api/revoke` | Parent | Send device `id` to invalidate its invitation or token |
 
