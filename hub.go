@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -63,7 +62,7 @@ func (h *hub) init() error {
 	if len(h.key) != 43 {
 		return errors.New("invalid parent key")
 	}
-	return nil
+	return h.initParentAccess()
 }
 func reply(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -77,12 +76,20 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
+	// Setup and session administration are CLI-only. Docker's loopback-published
+	// port does not make the forwarded peer loopback inside the container.
+	switch r.URL.Path {
+	case "/api/claim", "/api/login", "/api/logout":
+		fail(w, 403, "Use the local Hub CLI")
+		return
+	}
 	if servePage(w, r) {
 		return
 	}
 	key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	deviceRoute := r.URL.Path == "/api/policy" || r.URL.Path == "/api/ack"
-	if !deviceRoute && r.URL.Path != "/api/enroll" && (!ok || subtle.ConstantTimeCompare([]byte(key), []byte(h.key)) != 1) {
+	parentRoute := !deviceRoute && r.URL.Path != "/api/enroll"
+	if parentRoute && (!ok || !h.parentAuthorized(r.Context(), h.db, key)) {
 		fail(w, 401, "Invalid parent key")
 		return
 	}
@@ -93,14 +100,51 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	var db interface {
+		parentReader
+		Exec(string, ...any) (sql.Result, error)
+	} = h.db
+	var tx *sql.Tx
+	if parentRoute {
+		// The early check only rejects invalid requests before reading the body.
+		// Recheck every parent route in the SAME SQLite snapshot as its state
+		// and time-zone reads. A CLI transition committed before this snapshot
+		// must be observed. For writes, a later transition either waits for our
+		// commit or makes our write fail (SQLITE_BUSY / SQLITE_BUSY_SNAPSHOT).
+		// Never retry a write using an authorization decision from an old snapshot.
+		tx, err = h.db.BeginTx(r.Context(), nil)
+		if err != nil {
+			fail(w, 500, "Storage unavailable")
+			return
+		}
+		defer tx.Rollback()
+		db = tx
+		if !h.parentAuthorized(r.Context(), tx, key) {
+			fail(w, 401, "Invalid parent key")
+			return
+		}
+	}
 	var raw []byte
 	var s state
-	if err := h.db.QueryRow(`SELECT state FROM household WHERE id=1`).Scan(&raw); err != nil || json.Unmarshal(raw, &s) != nil {
+	if err := db.QueryRowContext(r.Context(), `SELECT state FROM household WHERE id=1`).Scan(&raw); err != nil || json.Unmarshal(raw, &s) != nil {
 		fail(w, 500, "Storage unavailable")
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/api/state" {
-		reply(w, 200, s.public)
+		var zone string
+		if err := tx.QueryRowContext(r.Context(), `SELECT time_zone FROM parent_access WHERE id=1`).Scan(&zone); err != nil {
+			fail(w, 500, "Storage unavailable")
+			return
+		}
+		// Do not emit household data if the transaction failed or was canceled.
+		if err := tx.Commit(); err != nil {
+			fail(w, 500, "Storage unavailable")
+			return
+		}
+		reply(w, 200, struct {
+			public
+			TimeZone string `json:"timeZone"`
+		}{s.public, zone})
 		return
 	}
 	var client *device
@@ -281,9 +325,15 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Cannot encode changes")
 		return
 	}
-	if _, err = h.db.Exec(`UPDATE household SET state=? WHERE id=1`, next); err != nil {
+	if _, err = db.Exec(`UPDATE household SET state=? WHERE id=1`, next); err != nil {
 		fail(w, 500, "Changes not saved")
 		return
+	}
+	if tx != nil {
+		if err := tx.Commit(); err != nil {
+			fail(w, 500, "Changes not saved")
+			return
+		}
 	}
 	reply(w, 200, result)
 }
