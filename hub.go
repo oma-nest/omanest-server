@@ -62,7 +62,10 @@ func (h *hub) init() error {
 	if len(h.key) != 43 {
 		return errors.New("invalid parent key")
 	}
-	return h.initParentAccess()
+	if err := h.initParentAccess(); err != nil {
+		return err
+	}
+	return h.initUIDApprovals()
 }
 func reply(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -79,11 +82,15 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Setup and session administration are CLI-only. Docker's loopback-published
 	// port does not make the forwarded peer loopback inside the container.
 	switch r.URL.Path {
-	case "/api/claim", "/api/login", "/api/logout":
+	case "/api/claim", "/api/login", "/api/logout", "/api/bindings-approve", "/api/bindings-revoke":
 		fail(w, 403, "Use the local Hub CLI")
 		return
 	}
 	if servePage(w, r) {
+		return
+	}
+	if r.URL.Path == "/api/uid-approvals" {
+		h.serveUIDApprovals(w, r)
 		return
 	}
 	key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -105,13 +112,15 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Exec(string, ...any) (sql.Result, error)
 	} = h.db
 	var tx *sql.Tx
-	if parentRoute {
+	if parentRoute || r.Method == "POST" {
 		// The early check only rejects invalid requests before reading the body.
 		// Recheck every parent route in the SAME SQLite snapshot as its state
 		// and time-zone reads. A CLI transition committed before this snapshot
 		// must be observed. For writes, a later transition either waits for our
 		// commit or makes our write fail (SQLITE_BUSY / SQLITE_BUSY_SNAPSHOT).
 		// Never retry a write using an authorization decision from an old snapshot.
+		// Enrollment and ACK also rewrite household state: fence those reads and
+		// writes against independent parent/approval transactions as well.
 		tx, err = h.db.BeginTx(r.Context(), nil)
 		if err != nil {
 			fail(w, 500, "Storage unavailable")
@@ -119,7 +128,7 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		defer tx.Rollback()
 		db = tx
-		if !h.parentAuthorized(r.Context(), tx, key) {
+		if parentRoute && !h.parentAuthorized(r.Context(), tx, key) {
 			fail(w, 401, "Invalid parent key")
 			return
 		}
@@ -180,6 +189,7 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	dec.DisallowUnknownFields()
 	decode := func(v any) bool { return dec.Decode(v) == nil && dec.Decode(new(any)) == io.EOF }
 	var result any
+	var invalidate []string
 	switch r.URL.Path {
 	case "/api/invite", "/api/revoke":
 		var in struct {
@@ -195,6 +205,7 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.Path == "/api/revoke" {
+			invalidate = append(invalidate, d.ID)
 			delete(s.Credentials, d.ID)
 			d.Applied = 0
 			d.Paired = false
@@ -280,6 +291,7 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			for j, d := range s.Devices {
 				if slices.Contains(d.ProfileIDs, p.ID) {
 					s.Devices[j].Revision++
+					invalidate = append(invalidate, d.ID)
 				}
 			}
 		}
@@ -315,6 +327,7 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		d.Name = in.Name
 		d.ProfileIDs = in.ProfileIDs
 		d.Revision++
+		invalidate = append(invalidate, d.ID)
 		result = d
 	default:
 		fail(w, 404, "Unknown route")
@@ -328,6 +341,12 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if _, err = db.Exec(`UPDATE household SET state=? WHERE id=1`, next); err != nil {
 		fail(w, 500, "Changes not saved")
 		return
+	}
+	for _, id := range invalidate {
+		if err := invalidateApprovals(tx, id); err != nil {
+			fail(w, 500, "Changes not saved")
+			return
+		}
 	}
 	if tx != nil {
 		if err := tx.Commit(); err != nil {
