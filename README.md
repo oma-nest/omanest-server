@@ -15,18 +15,79 @@ docker compose up -d --build
 docker compose exec hub /hub key
 ```
 
-Open `http://127.0.0.1:8787` on that computer. Paste the parent key into the unlock form, not a URL, issue or chat. If startup is still in progress, wait for `GET /healthz` to return 200. To change the host port, set `OMANEST_PORT` before starting Compose.
+Open `http://127.0.0.1:8787` on that computer. For an unclaimed preview, paste the parent key into the unlock form, not a URL, issue or chat. After local claim, only a session from `hub login` unlocks the dashboard; see below. If startup is still in progress, wait for `GET /healthz` to return 200. To change the host port, set `OMANEST_PORT` before starting Compose.
 
 1. Add a child. Set a daily allowance in minutes, a desktop layout and explicit app IDs and hostnames. Empty lists mean no entries allowed. These are desired rules only.
 2. Add a computer, select one or more profiles and save. A profile edit updates the desired revision of each assigned computer.
 3. Use **Create invitation** to pair a local API test client. Refresh to see the last acknowledged revision. Revoke the device to invalidate its token; this cannot recall data already downloaded.
-4. Use **Lock** to clear the browser page. The key is kept in page memory, not local storage. Locking does not rotate it.
+4. Use **Lock** to clear the browser page. The bearer credential is kept in page memory, not local storage. Locking does not revoke it; after claim, use `hub logout` to revoke the session.
 
 Stop with `docker compose down`. The named volume preserves the database; do not remove it unless you intend to erase all data. Run one Hub process per database. Protect the volume and all backups: the parent key is stored in the database and anyone with Docker access can retrieve it. Device tokens and invitations are stored as digests.
 
 **Keep this preview on loopback.** It uses HTTP and bearer secrets, without TLS or separate parent accounts. Do not publish the port on your LAN or the internet. Only run it on a trusted development machine, isolated from untrusted containers. Hardened network access and signed installers are future work.
 
 Hub startup secures an owned data directory to `0700` and its database to `0600` before opening SQLite, including existing Docker volumes. New databases are created with mode `0600`. Symlinks, multiply linked files, unowned storage and untrusted writable ancestors are rejected. The sole symlink exception is macOS's root-owned `/var` → `/private/var` system alias under a protected root directory; every canonical storage ancestor is still checked. Existing keys and household state are preserved. Storage initialization requires Linux or macOS filesystem permissions.
+
+## Local parent claim and sessions (preview)
+
+Claim, login and logout are **CLI-only**, using the trusted operator's access to the private database. `/api/claim`, `/api/login` and `/api/logout` always return 403, including to loopback peers. A host loopback-published Docker port does not make `RemoteAddr` inside the container loopback. Neither `Host` nor forwarding headers establish a local identity. There is no browser setup/login endpoint, proxy trust configuration, password account or TLS in this slice.
+
+With a local binary, point every command at the same data directory:
+
+```sh
+export OMANEST_DATA=/path/to/private/data
+hub setup-code | hub claim America/New_York
+hub key | hub login
+```
+
+For an already-running Compose preview, the equivalent commands are:
+
+```sh
+docker compose exec -T hub /hub setup-code | docker compose exec -T hub /hub claim America/New_York
+docker compose exec -T hub /hub key | docker compose exec -T hub /hub login
+```
+
+The first pipeline transfers a setup code directly to claim. The second supplies the preserved parent key to `hub login` via stdin and prints a **secret session token** for the existing dashboard key field or parent API bearer header. Both Compose commands execute inside the private container; the pipe runs on the trusted host (the scratch image has no shell). Use these only on a trusted local terminal, without shell tracing or output capture into logs. CLI commands start no HTTP listener and make no network requests themselves. The Compose examples are instructions, not evidence of a tested Docker deployment.
+
+| Command | Input and behavior |
+| --- | --- |
+| `hub setup-code` | Prints a random code valid for 10 minutes; replaces any unused code. Refuses an already-claimed household. |
+| `hub claim <time-zone>` | Reads the code from stdin through EOF. Atomically consumes it and sets the household time zone once. Accepts a valid IANA name such as `America/New_York` or explicit `UTC`; rejects missing, invalid and machine-dependent `Local`. Prints nothing. |
+| `hub login` | After claim, reads the existing parent key from stdin and prints a new eight-hour bearer session. Only one session is active; login replaces the previous one. |
+| `hub logout` | Reads the active session from stdin and revokes it. Prints nothing. Wrong, expired or replayed credentials fail. |
+
+Pipe credentials or redirect a private input file into these commands; never put secrets in arguments, environment variables, URLs or shell history. Each input is exactly one credential with an optional line ending. Errors are generic and do not echo inputs. Setup codes and sessions are stored as digests. Session expiry uses the Hub's wall clock, so this preview assumes a trusted host clock.
+
+For logout, keep the **session printed by login**, not the parent key. One way to keep it privately, in a Bash or Zsh terminal with tracing disabled, is:
+
+```sh
+set +x
+umask 077
+session_dir=$(mktemp -d "${TMPDIR:-/tmp}/omanest-session.XXXXXXXX")
+hub key | hub login > "$session_dir/bearer"
+cat "$session_dir/bearer"
+# Paste that output into the dashboard. Later, revoke that same session:
+hub logout < "$session_dir/bearer" && rm -f "$session_dir/bearer" && rmdir "$session_dir"
+unset session_dir
+```
+
+The directory is private and the file is mode `0600`; only its path enters shell history. Do not run this in a recorded/shared terminal or copy its output into logs. For Compose, replace the login pipeline with `docker compose exec -T hub /hub key | docker compose exec -T hub /hub login > "$session_dir/bearer"`, and the logout command with `docker compose exec -T hub /hub logout < "$session_dir/bearer"`. Keep the private file until logout succeeds; deleting it or locking the dashboard does not revoke the bearer. A fresh login replaces any earlier session if that file is lost. These are operator instructions, not evidence of a tested Compose deployment.
+
+The additive `parent_access` table preserves the legacy parent key and the exact household state blob. The HTTP transition is tied to persisted claim state:
+
+- **Unclaimed (`time_zone` empty):** the legacy key still authorizes parent HTTP routes for backwards-compatible preview use. Issuing a setup code does not change this.
+- **Successfully claimed (`time_zone` set):** only the current, unexpired session bearer authorizes parent HTTP routes. The old key receives 401 over HTTP, including after restart, session expiry or logout. A dashboard still holding the old key must unlock with a session. There is no fallback to the old network bearer.
+- **Trusted local login:** `hub key | hub login` still works through stdin against the private database. Login mints an eight-hour session and replaces the previous session; logout revokes that session. Claim, replacement and revocation survive restart of the current database, but not rollback to an older backup (see the production blocker below).
+
+All parent routes recheck authorization after reading the body and acquiring the handler lock, inside the same SQLite transaction used for household state. Parent `GET /api/state` reads both state and `timeZone` through that transaction and completes it before sending household data. Tests pause GET after its early authorization check, commit claim, logout or session replacement through an independent CLI database connection, then resume: all six cases across DELETE and WAL journal modes return 401 with only an error body. Additional tests verify a shared authorization/state/time-zone snapshot and error-only responses for a busy database or cancellation before the transaction or after its authorization check. In WAL mode, a transition committed after the read snapshot begins can coexist with a successful GET of that already-authorized snapshot; a subsequent request observes the transition.
+
+For parent POST requests, a concurrent CLI claim, logout or session replacement cannot commit and then be followed by a successful mutation authorized from the older database snapshot. SQLite lock, snapshot and commit failures reject the request without saving changes; the server does not retry a stale authorization decision. Device routes retain their existing behavior.
+
+Losing a copied key does not require erasing the household: a trusted local operator with access to the existing database can retrieve it with `hub key`. Losing both database access and the key leaves no supported login/recovery path; losing the database without a backup loses household data too. A leaked key remains sensitive: before claim it grants HTTP access, and after claim it remains the CLI login secret. Anyone with access to the private volume, backups or Docker can retrieve it and mint sessions. Logout does not rotate this stored key. Protect those resources; there is no key-rotation command or production recovery mechanism here.
+
+This remains a local preview, not production password authentication or recovery: it relies on trusted local database access, stores a retrievable key, and provides no separate parent password accounts, password reset or recovery kit. Existing households expose an empty `timeZone` in parent `GET /api/state` until claimed. The stored time zone is metadata only: there is no time-zone edit UI, schedule enforcement or device-policy format change. The dashboard's **Lock** button clears page memory; use the CLI to revoke a session.
+
+Keep the existing loopback publication and trusted-container restrictions. HTTP parent API requests still use bearer credentials. This work does not enable LAN access, HTTPS onboarding, recovery kits or production parent accounts; those Stage 1/network gates remain open.
 
 ## Offline local backup
 
@@ -41,15 +102,19 @@ The command uses a SQLite-native snapshot, starts no HTTP server and makes no ne
 
 **The backup is unencrypted and contains the parent key and household data. Protect it as a secret.** Keep it out of repositories, logs, issues and shared or cloud-synced directories. This is a local preview backup command, not a production recovery flow. Restoration is tested using isolated temporary copies; there is no restore CLI, encrypted backup or recovery kit yet. The preview remains loopback-only.
 
+**UNRESOLVED PRODUCTION BLOCKER — database restore rollback is not protected. Restoring an old database without `parent_access` re-enables the legacy HTTP parent bearer. Restoring a snapshot containing a still-unexpired session can reverse logout or session replacement and make that bearer valid again. Restart persistence is not backup rollback protection. Do not use this preview in production or serve a restored database as though later revocations still apply.**
+
+`TestParentRestoreRollbackProductionBlocker` reproduces all three cases using actual backup files restored into separate temporary directories, preserving the old household bytes. Its passing result confirms the vulnerability, not a security guarantee. A database-only flag or revision rolls back with the backup. Rejecting every database without `parent_access` would also reject legitimate unclaimed legacy households; clearing sessions whenever any CLI opens the database would break the current login/logout flow. Work on a restore fix is stopped pending an approved durable freshness anchor and migration/recovery design: keep claim status and an authentication generation outside the restorable household database, serialize transitions against it, and fail closed on missing, mismatched or rolled-back freshness state. Its storage, crash ordering, backup exclusion and deliberate migration of existing households must be agreed before implementation. No such anchor or restore protection is implemented here.
+
 Success requires syncing the snapshot bytes, publishing without overwriting, removing the temporary name and syncing the parent directory. If finalization fails after publication, the command reports failure and retains the destination with uncertain crash durability. Preserve that file and retry with a new destination filename.
 
 ## Local API
 
-Use JSON bodies and `Authorization: Bearer <key>` for parent calls. Device calls require the device token instead. Do not log either credential.
+Use JSON bodies and `Authorization: Bearer <credential>` for parent calls: the legacy key only while unclaimed, or a valid unexpired session after claim. The old key cannot authorize any parent HTTP route once claimed. Device calls require the device token instead. Do not log credentials.
 
 | Method and path | Access | Behavior |
 | --- | --- | --- |
-| `GET /api/state` | Parent | Profiles, assignments, pairing and acknowledgement state |
+| `GET /api/state` | Parent | Profiles, assignments, pairing and acknowledgement state, plus `timeZone` (empty until locally claimed) |
 | `POST /api/profiles` | Parent | `name`, `dailyMinutes` (1–1440), `layout` (`guided` or `standard`), `paused`, `allowedApps` and `allowedHosts` arrays |
 | `POST /api/devices` | Parent | `name` and nonempty `profileIds` array |
 | `POST /api/invite` | Parent | Send device `id`; returns a single-use `invite` valid for 10 minutes. Replaces prior unused invitation. |

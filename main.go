@@ -46,6 +46,15 @@ func main() {
 	if dir == "" {
 		dir = "data"
 	}
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "setup-code", "claim", "login", "logout":
+			if err := runParentCLI(dir, os.Args[1:], os.Stdin, os.Stdout); err != nil {
+				log.Fatal("Local parent command failed; check command, credentials, claim status and time zone")
+			}
+			return
+		}
+	}
 	if len(os.Args) > 1 && os.Args[1] == "backup" {
 		if len(os.Args) != 3 {
 			log.Fatal("usage: hub backup <destination>")
@@ -65,7 +74,7 @@ func main() {
 		return
 	}
 	if len(os.Args) != 1 {
-		log.Fatal("usage: hub [key | backup <destination>]")
+		log.Fatal("usage: hub [key | setup-code | claim <time-zone> | login | logout | backup <destination>]")
 	}
 	addr := os.Getenv("OMANEST_LISTEN")
 	if addr == "" {
