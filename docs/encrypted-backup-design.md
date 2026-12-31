@@ -1,12 +1,12 @@
 # Encrypted backup and isolated clean-host recovery — #239 design
 
-**Status: approved direction with open implementation gates; no encrypted backup
-or restore implementation.** This document leaves `hub backup <destination>`
-plaintext and unchanged. It adds no
-CLI, credential export, recovery kit, listener, installation or production
-activation path. Mark's approval below selects the recovery direction, not a
-production feature or permission to implement the unresolved details. This
-document is MIT licensed like the project.
+**Status: test-only synthetic streaming/staging preview; production recovery is
+not implemented.** `hub backup <destination>` remains plaintext and unchanged.
+The executable work is confined to six new `synthetic_preview*_test.go` files;
+it adds no production CLI, source-path input, credential export, recovery kit, listener,
+installation or activation path. This document and the project remain MIT
+licensed. Mark's narrowly scoped storage approval below does not approve real
+household export/restore, merge or deployment.
 
 The scope is an encrypted SQLite snapshot and a future, offline, inspect-only
 recovery exercise with fictional data. It addresses the recovery targets in
@@ -28,7 +28,8 @@ Mark approved the following direction for #239:
   the approved public recipient. Loss of all usable identity copies means loss
   of access to the corresponding encrypted backups; there is no bypass.
 - Prefer the maintained **age streaming implementation**, without custom crypto.
-  Exact dependency/version, payload format and limits remain undecided.
+  The synthetic preview pin and fixed framing below are selected; the production
+  payload format and operational limits remain open.
 - Recovery starts in **isolated, inspect-only** quarantine. A later, separately
   designed step requires explicit **parent re-claim**, new credentials, fresh
   device enrollment, fresh UID approvals and policy review before use.
@@ -36,14 +37,24 @@ Mark approved the following direction for #239:
   as unverified; do not infer it from timestamps, successful decryption or
   database revisions. There is **no one-click restore/start** path.
 
-**Separate unanswered question:** permission to use a plaintext SQLite
-`VACUUM INTO` staging file on encrypted local storage **timed out without an
-answer**. Timeout is not approval. The decisions above do not authorize staging,
-including silently treating encrypted storage as permission to write plaintext.
-The staging proposal below is blocked; snapshot extraction and inspection storage
-must be settled before an executable recovery slice that requires them is added.
-This continuation adds documentation only, with baseline synthetic regression
-checks; no real recovery identities, household data or credentials are used.
+**Subsequent explicit approval, 2026-12-31:** Mark approved private SQLite
+plaintext staging on an **encrypted disposable local volume FOR SYNTHETIC LOCAL
+PREVIEW ONLY**, accepting crash and filesystem-snapshot remnants. This supersedes
+the earlier unanswered staging question; elapsed time was never treated as
+approval. The approval does **not** authorize real household data, production
+export/restore, secure deletion, merge, deployment, or automatic activation.
+Plaintext quarantine in this slice uses that same isolated private disposable
+volume, only for the fixed fictional round-trip. It is not a general quarantine
+host approval. No parent re-claim, re-enrollment, UID approval or policy enforcement
+is implemented.
+
+Mark's earlier explicit commit/push/PR approval for #239 permits updating the
+existing draft PR #8 with reviewed synthetic-only tests and documentation. The
+subsequent staging approval above is limited to synthetic local preview. Neither
+approval authorizes merge, deployment, real household data or production
+export/restore. Publication, remote readback and CI verification remain pending
+until the parent agent actually performs and records them. This documentation
+correction is local-only: no commit, push, PR operation or network access.
 
 ## Existing behavior and the freshness boundary
 
@@ -112,72 +123,109 @@ parent/device credentials as a separate recovery file. Encrypting a whole
 database still includes its existing secrets and digests; redaction would be a
 different, separately reviewed settings-export format.
 
-## Proposed format and resource limits
+## Executable synthetic preview — deliberately narrow
 
-The approved direction is **age streaming with native X25519 recipients**,
-through its maintained Go implementation, without custom cryptography. No
-package is added or version selected here. Before implementation, review and pin
-the exact format and library version, supported platforms, interoperability
-vectors and resource behavior. This offline design is not a current
-dependency/security audit.
+The entrypoints exist only in Go `_test.go` files on Linux/macOS, and cannot be
+linked into the normal Hub executable. Disk tests skip unless the operator sets
+`OMANEST_239_ENCRYPTED_DISPOSABLE=1` and an explicit `TMPDIR` on an encrypted,
+disposable local volume. This is an **operator attestation**, not encryption or
+host-policy detection. Never set it for shared, cloud-synced or real household
+storage. The factory itself also rejects missing opt-in or a root outside `TMPDIR`,
+including in the crash-test child, before creating files. Memory-only streaming
+tests need no disk opt-in. All age identities are
+generated ephemerally in memory; none are serialized or intentionally written to
+files or logs. Swap and crash-dump exposure remain host-policy limitations.
 
-For an initial proposal, use one binary age stream with a small, strictly framed
-OmaNest payload inside the encryption. Do not add custom cryptography. Avoid
-archives, compression, filenames supplied by the payload, external references,
-executable plugins and automatic format fallback. Passphrase encryption and other
-recipient modes are outside the approved first-version direction. How to protect
-the offline identity copies is still an operational decision; it is distinct
-from adding a passphrase mode to the backup format.
+The fixed factory creates an exclusive fictional SQLite source under a fresh
+private test directory, with `fictional-household`, `test-desktop`, `child-a` and
+`child-b` IDs derived from the shared fictional fixture. Its deliberately minimal
+schema is **not a Hub database**: there is no parent key, session, invitation,
+device bearer or UID approval to restore. A committed WAL row and an open,
+uncommitted update exercise SQLite-native `VACUUM INTO` through a separate
+read-only connection. SQLite temporary storage is configured in memory. The
+snapshot lives in private plaintext staging; ordinary test cleanup disposes only
+of that test's directory. Process death can leave source, sidecars and staging.
 
-The inner payload would contain a fixed magic value, independent backup format
-version `1`, bounded manifest length, manifest, and exactly one SQLite snapshot
-of the declared length. The manifest would include database schema version,
-producer version, snapshot byte length and digest, an opaque household identity,
-and capture time marked **informational only**. No external freshness anchor is
-selected for the first version. Any future trust-epoch field needs its own reviewed
-contract and must not turn a restored counter into proof of freshness.
-Backup format, database schema, policy schema and policy/approval
-revisions must remain distinct. Define the exact byte framing, manifest field
-types and digest algorithm in the implementation contract before accepting files.
+The dependency is pinned to **`filippo.io/age v1.4.0`**, Go requirement 1.25.0,
+BSD-3-Clause, with module checksums. Added indirect dependencies are
+`filippo.io/hpke v0.4.0` and `golang.org/x/crypto v0.55.0`; the existing SQLite pin
+is unchanged. The normal Hub dependency graph does not include age. See the
+[upstream release](https://github.com/FiloSottile/age/releases/tag/v1.4.0) and
+[versioned API/license](https://pkg.go.dev/filippo.io/age@v1.4.0).
+Upstream now recommends post-quantum identities for new systems; its native
+X25519 API remains available. This slice uses the explicitly requested X25519
+API only for synthetic compatibility/streaming tests, with no claim of production
+key suitability or long-term secrecy. Production algorithm review remains open;
+there is no silent provider, algorithm or older-version substitution.
 
-All meaningful manifest fields and snapshot bytes must be inside authenticated
-encryption. Outer hints and filenames must never select household identity,
-authorization or schema migrations. Reject missing/unknown versions, duplicate
-manifest fields, unknown critical fields, inconsistent lengths/digests, trailing
-payloads and truncated streams; require one fully authenticated stream through
-its final marker and EOF. Do not expose or open partial plaintext in SQLite as
-successful output. If plaintext quarantine is later authorized, streaming
-decryption may write authenticated prefixes only there until the **entire**
-artifact passes validation. This is a proposed boundary, not storage approval.
+The versioned **test frame**, entirely inside one native binary age stream, is:
 
-Recommended initial test-profile bounds, subject to owner approval and capacity
-tests: 16 KiB manifest, 64 KiB encryption header, at most four approved recipients,
-256 MiB SQLite plaintext and 272 MiB total ciphertext, no compression, 64 MiB
-process-memory budget and a 180-second inspection deadline. Enforce actual byte
-counts before allocation and while streaming, independent of declared lengths;
-reject integer overflow and oversized input even when encrypted correctly.
-Library buffering/header behavior must be checked against these limits; do not
-claim bounded processing merely because encryption is streaming. Support larger
-households only through reviewed limits, never an automatic unlimited retry.
+| Component | Exact contract |
+| --- | --- |
+| Magic/version | ASCII `OMANEST-SYNTHETIC-ONLY`, NUL, byte `0x01` |
+| Length | One unsigned 32-bit big-endian SQLite-byte length |
+| Payload | Exactly that many bytes; complete age authentication and EOF required |
 
-Custom AES-GCM would require a reviewed design for nonce uniqueness across files
-and retries, key derivation and separation, authenticated header/version binding,
-chunk sequence and length binding, final-chunk authentication, rejection of
-truncation/reordering/duplication, bounded allocation and failure cleanup. A
-single whole-file operation also encourages unbounded memory use. Reusing a
-nonce or accepting an authenticated prefix as a complete backup is unsafe.
-These are reasons to use a vetted container, not instructions to invent one.
+There is no JSON manifest, extensible field map, archive, compression, supplied
+filename, timestamp, migration or fallback. Unknown versions, extra fields,
+repeated frames, trailing plaintext, appended ciphertext/second streams and
+inconsistent lengths reject. A future production manifest needs a separate
+strict parser and compatibility contract; tests of this fixed frame do not
+validate JSON duplicate-field handling.
 
-## Blocked plaintext staging and publication proposal
+Plaintext length is 1 byte through **1 MiB**. Encryption counts actual source
+bytes, refuses over/under-declaration and limits ciphertext writes to **2 MiB**.
+Decryption limits input to **2 MiB plus one rejection sentinel byte**, including
+header parsing, validates the declared length before copying, and requires final
+EOF. There is no separate 64 KiB age-header limit, recipient-count admission
+policy, measured peak-memory budget, or per-operation CPU deadline. Only a concrete
+in-memory X25519 identity is supplied to age: no scrypt identity, plugins or key
+lookup. The Go test timeout bounds the test process, not a future inspector API.
+These small limits do not qualify production-sized databases or hostile hosts.
 
-**Not approved and not implemented.** The unanswered encrypted-storage staging
-question applies to the following proposed `VACUUM INTO` workflow. These steps
-describe what would need review if staging is explicitly accepted. They are not
-operator instructions. Age streaming does not itself stream a consistent SQLite
-snapshot out of the current backup function or remove plaintext from disk. Do
-not substitute an unreviewed snapshot mechanism or assume a memory-only path
-meets the proposed size/memory bounds. Inspection quarantine also needs an
-explicit plaintext-storage and cleanup contract.
+Encryption streams the staged snapshot into an exclusive `0600` ciphertext file.
+After age finalization, file sync and close, a same-directory hard link publishes
+`preview.age` without replacing any existing entry. The temporary name is then
+removed and the directory synced/closed. No rename-overwrite or copy fallback
+exists. Pre-publication errors clean the temporary name or report private
+remnants; post-link failures retain the final artifact and report uncertain
+durability. Only the local APFS test volume has been exercised here.
+
+Decryption writes only to a fresh private quarantine directory and exclusive
+`candidate.sqlite`. Authenticated prefixes may exist before final authentication;
+no result is returned until complete authentication, exact framing and EOF.
+The candidate is then compared byte-for-byte with the known, locally generated
+snapshot. **Imported SQLite is never opened.** The only SQL integrity/state
+queries in this preview target the locally generated snapshot, not decrypted
+input. A successful result is fixed text:
+
+> synthetic fixture bytes matched; freshness unverified; not authorized for activation
+
+No path, database bytes, key, credential or underlying error text is returned.
+Ordinary quarantine cleanup failure clears even that result and reports private
+remnants. This proves a synthetic round-trip, **not** a malicious-SQLite validator,
+clean-host inspection protocol, provenance, freshness, sync or recovery.
+
+## Production format proposal — not implemented
+
+A future production payload may use bounded authenticated metadata for database
+schema, producer, snapshot length/digest, opaque household identity and an
+informational capture time. Freeze exact field types, duplicate/unknown-field
+rules and version compatibility before implementing it. Production proposals
+remain 16 KiB manifest, 64 KiB encryption header, at most four approved recipients,
+256 MiB SQLite, 272 MiB ciphertext, a measured 64 MiB memory budget and a 180-second
+inspection deadline. **None of these production limits is implemented or approved
+by the small test profile.** No compression, custom crypto, arbitrary archives,
+external references or automatic format fallback is proposed. Two protected
+identity copies do not mean two recipients.
+
+## Production plaintext staging and publication gates
+
+**Production staging remains unapproved.** The synthetic implementation above
+uses the newly approved storage boundary only. The following workflow still needs
+review for real data, hosts and general quarantine. Age streaming does not remove
+plaintext staging, sidecars, swap, crash dumps or snapshots. Do not infer broader
+approval or secure erasure from this experiment.
 
 1. Require an explicitly selected existing source and a trusted private staging
    directory. Recommend the existing offline/stopped-Hub workflow initially.
@@ -226,7 +274,7 @@ dumping them. Do not automatically scan or delete arbitrary private directories.
 
 This is a future acceptance protocol, **not an implemented restore command or a
 test performed by this documentation change**. Its isolation and inspect-only
-boundary are approved; its storage, format and limits are unresolved. Inspection
+boundary are approved; production host/quarantine policy, format and limits remain unresolved. Inspection
 must remain unable to promote a database into service even after those gates
 close. Explicit parent re-claim is a separate future operation.
 
@@ -241,8 +289,8 @@ close. Explicit parent re-claim is a separate future operation.
    then separately exercise logout, session replacement, approval revocation,
    UID replacement, profile edit and device revocation. Preserve source fixtures
    for comparisons without printing credentials or household records. Include a
-   separate legacy pre-claim snapshot. Fixture snapshot creation that requires
-   new plaintext staging remains blocked by the unanswered storage decision.
+   separate legacy pre-claim snapshot. The minimal synthetic preview above does not create this authority-bearing
+   fixture or execute the clean-host protocol.
 3. Transfer only synthetic encrypted artifacts and the test decryption identity
    via a separately controlled offline channel into the empty inspection
    environment. Verify it has no inherited household or freshness state. Wrong
@@ -298,22 +346,12 @@ It cannot detect arbitrary rollback of the live Hub or preserve later revocation
 if an operator bypasses recovery and starts the old database directly. The current
 rollback tests therefore remain valid blockers, not tests to invert on paper.
 
-## Planned executable test matrix — not implemented
+## Remaining production test matrix — not implemented
 
-No new RED/GREEN slice is added in this continuation. The checked-in logic offers
-plaintext `backupHub`, normal Hub startup and authorization handlers; it has no
-encrypted payload parser, quarantine inspector or data-only import boundary.
-Calling `backupHub` for a new slice would require plaintext snapshot files;
-opening its result through normal startup preserves old trust. A test-only
-function returning "inspect-only" or clearing fixture credentials would test an
-invented model, not that missing boundary. No safe, useful behavior failure in
-the existing logic can be fixed by minimal test-only support within this scope.
-
-When the relevant contracts are settled, write a failing Go test against the
-actual implementation boundary first, record a behavior assertion failure (not
-missing symbols or a compile typo), then add minimal support and rerun it. Use
-only fictional fixtures and ephemeral test identities, never persisted recovery
-identities or production credential restoration. The exact planned cases are:
+The narrow fixed-frame and byte-round-trip tests above do not satisfy the broader
+acceptance matrix below. Keep writing failing assertions before new behavior;
+record the real RED failure and GREEN result. Never use real credentials or
+normal Hub startup to inspect a candidate.
 
 | Slice / fixture | Required assertions | Gate before execution |
 | --- | --- | --- |
@@ -332,8 +370,8 @@ explicit answers and verification before implementing dependent work.
 
 | Open detail | Required decision / verification |
 | --- | --- |
-| **Plaintext staging — unanswered, not approved** | Is SQLite `VACUUM INTO` staging on encrypted local storage acceptable? Specify allowed hosts/storage, sidecars, swap/core dumps, quarantine, remnant handling and cleanup ownership. An elapsed timeout supplies no answer. |
-| **Exact format and limits** | Pin age library/version and supported X25519 profile; freeze inner framing, manifest fields/digest, schema compatibility, EOF/trailing-input rules and measured resource limits. All numeric bounds above are proposals, including recipient count; two identity copies do not mean two recipients. No network/dependency audit was performed here. |
+| **Host/quarantine policy — synthetic approval only** | Mark accepts private plaintext on an encrypted disposable local volume and crash/snapshot remnants only for synthetic preview. Real data and production staging remain unauthorized. Specify supported hosts/filesystems, encrypted storage verification, sidecars, swap/core dumps, process isolation, bounded hostile-SQLite inspection, quarantine ownership, cleanup and crash recovery. No secure-erasure promise. |
+| **Exact format and limits** | Pin age library/version and supported X25519 profile; freeze inner framing, manifest fields/digest, schema compatibility, EOF/trailing-input rules and measured resource limits. All numeric bounds above are proposals, including recipient count; two identity copies do not mean two recipients. The test-only age pin is verified below; a production dependency/security and interoperability review remains open. |
 | **Custody operations, rotation and retention** | Name identity custodians, authenticate public recipients, protect and independently check both offline copies, and define rotation/retention and loss/compromise handling. No escrow remains the approved direction. Removing a recipient cannot revoke previously copied ciphertext/plaintext. Identity or source/inspection-host compromise can expose decryptable snapshots; rotating encryption identities does not replace parent/device credentials or signing/TLS trust. |
 | **Provenance and parent re-claim** | Determine how the parent independently identifies the intended household/artifact and authorizes new trust. Decryption proves neither publisher identity nor parent authority. Specify the settings import allowlist, exclusion of all old credential/approval state, legacy handling and interruption-safe review/re-claim ordering. Do not add Hub signing keys or silently clear sessions on ordinary CLI open. |
 | **Client trust transition and policy review** | Specify new Hub identity/credential establishment, protected parent recovery on each client, fresh enrollment and UID approval, revision/ACK reset semantics and explicit policy review. Old clients must not automatically reconnect using restored trust. Keep Hub-independent client recovery a separate acceptance gate. |
@@ -344,56 +382,116 @@ of this continuation. There is no one-click restore/start, even after successful
 inspection. A future implementation must satisfy the separate re-claim contract
 before any reviewed settings become active under new trust.
 
-## Evidence limits for this artifact
+## Evidence — pre-publication local validation snapshot
 
-The original proposal used the checked-in backup/restore tests and README at
-base `540d9b5`, plus PLAN §§3, 7 and 8. This continuation reviewed those files,
-`AGENTS.md`, the local #239 commit `d33c4ba`, and the shared project fixture at
-`../omanest/examples/shared-device.json` with `../omanest/docs/shared-computer.md`.
-The local PR #8 branch diff against cached `origin/main` contains only README
-and this design; remote PR metadata was not queried under the no-network rule.
-No policy contract changed. No dependency or external specification was fetched.
+Started from clean existing draft-PR #8 worktree commit `a3e8e2d`. Read contributor
+instructions, README, backup/storage code and tests, restore rollback tests,
+`go.mod`, and the shared fictional fixture and shared-computer acceptance plan.
+The existing rollback expectations remain unchanged: passing still demonstrates
+resurrected trust, not rollback protection. The earlier documentation-only
+validation at this base is historical and did not exercise this new preview.
 
-Continuation validation on 2026-12-31, using Go 1.27.5 on Darwin/ARM64:
+### Actual RED → GREEN record
+
+All RED runs compiled successfully and failed behavior assertions before the
+corresponding test-only support was added; no missing-symbol/compile failure is
+counted as RED.
+
+| Test command selector (`go test ./... -run … -count=1 -timeout=90s`) | Observed RED assertions | GREEN |
+| --- | --- | --- |
+| `^TestSyntheticPreview(Stream\|Encrypt)` | `not a native age stream`; generic/identity rejections absent; invalid lengths and dishonest source lengths accepted; write failure ignored | Exit 0 after age streaming/framing implementation |
+| `^TestSyntheticPreview(SQLite\|Private)` | `synthetic native snapshot failed`; six unsafe-storage cases accepted | Exit 0 after native snapshot/private storage implementation |
+| `^TestSyntheticPreviewACL$` | Stage, quarantine and candidate ACL grants accepted | Exit 0 with the shared ACL check |
+| `^TestSyntheticPreview(Publication\|Existing\|Concurrent\|Quarantine\|CrashRemnants)` | Missing artifact privacy/outcome; existing destinations accepted; failure outcomes absent; more than one publisher; invalid quarantine accepted; quarantine crash point not reached | Exit 0 after publication/quarantine implementation |
+| `^TestSyntheticPreviewPublicationFailures/cipher-write$` | Missing sanitized failure outcome | Exit 0 after write-fault seam; permits the real age header then fails a subsequent write |
+| `^TestSyntheticPreviewStorageOptIn$` | `factory bypassed disposable-storage opt-in` for missing attestation, missing `TMPDIR`, and a root outside `TMPDIR` | Exit 0 after factory-level gate; rejection creates no plaintext |
+
+The staged-crash subcase already passed when added, exercising the previously
+implemented exclusive factory; it is regression characterization, not a new RED
+claim. Mode and ACL failures never repair supplied permissions. Errors are fixed
+strings and never wrap the injected sensitive error, identity or SQLite bytes.
+
+The final commands below include the factory opt-in regression. An earlier
+filtered race run passed in 193.192 seconds before that final guard; it is not
+substituted for validation of the final files. The next ordinary run failed the
+positive snapshot assertions because this Go toolchain places `t.TempDir()` under
+`GOTMPDIR`, which differed from `TMPDIR` (both were on the encrypted volume).
+The strict factory boundary was retained; the preview helper now explicitly
+allocates owned random directories under the attested private `TMPDIR`. The full
+synthetic selector was rerun after that correction. No containment boundary was
+relaxed to obtain a pass.
+
+### Validation commands and scope
+
+Validation uses Go 1.27.5 on Darwin/ARM64. A new AES-256 encrypted disposable APFS
+sparse image was created with an ephemeral password passed through stdin, never
+saved. The attached image's `image-encrypted` property was verified as true.
+`TMPDIR` and `GOTMPDIR` point inside its private directories; all new disk tests
+are opted in with `OMANEST_239_ENCRYPTED_DISPOSABLE=1`. Inherited `OMANEST_*`
+variables and `GOFLAGS` were removed before setting the opt-in. `GOTOOLCHAIN=local`
+and `GOTELEMETRY=off` were used for final test runs. No private paths are recorded
+here. Dependencies were fetched and checksums verified; this was not offline
+validation or a complete dependency vulnerability audit.
 
 ```sh
-go test ./... -run 'Test(ParentRestoreRollbackProductionBlocker|BindingsRestoreRollbackProductionBlocker|Backup.*)$' -count=1 -timeout=180s -v
-go test ./... -timeout=180s -count=1 -skip '^(TestPairingTLS.*|TestWebsiteModeClientIntegration|TestBindingsMigrationFromPrevious236Copy|TestBindingsMigrationScratch)$'
+gofmt -w synthetic_preview*_test.go
+go mod tidy
+go mod verify
+go test ./... -run '^Test(SyntheticPreview.*|Backup.*|ParentRestoreRollbackProductionBlocker|BindingsRestoreRollbackProductionBlocker)$' -count=1 -timeout=180s
+go test ./... -skip '^(TestBindingsMigrationFromPrevious236Copy|TestBindingsMigrationScratch)$' -count=1 -timeout=240s
+go test -race ./... -skip '^(TestBindingsMigrationFromPrevious236Copy|TestBindingsMigrationScratch)$' -count=1 -timeout=300s
 go vet ./...
 docker compose config -q
 git diff --check
 ```
 
-All listed checks passed (exit 0). The focused run passed in 4.131 seconds and
-the filtered package run in 27.762 seconds. Go commands ran with `GOPROXY=off`,
-`GONOPROXY=none`, `GOSUMDB=off`, `GOTOOLCHAIN=local` and `GOTELEMETRY=off`;
-`OMANEST_CLI_TEST`, `OMANEST_238_CLIENT_BIN`, `OMANEST_DATA`,
-`OMANEST_236_TEST_BACKUP` and `GOFLAGS` were unset in the validation process.
-`TMPDIR`, `GOTMPDIR` and `GOCACHE` pointed into private disposable validation
-storage within this worktree, removed after the commands completed. The focused
-run passed all seven parent/binding rollback cases and the existing backup tests,
-including the existing sibling-policy isolation and stale/current ACK checks.
-These unchanged tests create only synthetic plaintext snapshots and credentials
-to characterize the current backup; they do not implement or approve staging
-for a new encrypted-export/recovery path. No real keys or household data were
-read or written. Local document links, table column counts and whitespace were
-checked. No Go file changed; `gofmt` is not applicable. There is no new RED/GREEN
-claim: the reason for deferring an executable slice and its planned test matrix
-are recorded above.
+The two explicit exclusions create scratch directories under the registered home
+rather than `TMPDIR`, outside the encrypted validation volume. The companion CLI
+integration test also self-skips because `OMANEST_238_CLIENT_BIN` is unset. These
+runs must not be described as an unfiltered full-suite pass. TLS pairing tests
+are included; their local test listeners are not a Hub deployment. Existing
+backup tests retain sibling isolation and stale/current acknowledgement checks;
+passing rollback cases still reproduce the unresolved production blocker.
 
-**The package run was filtered, not the full unfiltered suite.** TLS pairing and
-client integration tests were excluded because they open network listeners;
-historical migration and its scratch-directory integration test were excluded
-because they create storage outside this worktree. The scratch ownership unit
-test remained enabled. These exclusions preserve this task's no-network and
-single-worktree write scope. No Docker build, container start or restart-volume
-exercise was performed; Compose validation checks configuration only. No network
-access, commit, push or PR operation was performed. Only `README.md` and
-`docs/encrypted-backup-design.md` changed on the existing
-`feat/encrypted-backup-design-239` branch/worktree; `backup.go`, the CLI and all
-tests are unchanged.
+The synthetic failure tests cover wrong/missing identity, tamper, truncated
+header/chunk/final byte, appended byte/second stream, unknown version, extra field
+and repeated frame, zero/overflow/over-limit/dishonest lengths, write failure,
+private modes/links/ACL grants, existing destinations and competing publishers.
+Fault hooks cover partial ciphertext write, file sync/close, link, unlink,
+directory sync/close and cleanup. Post-publication failures preserve a complete
+artifact; cleanup failure reports owned remnants and yields no accepted result.
 
-Existing passing tests do not validate the proposed encrypted format, staging
-cleanup after a crash, clean-host exercise, freshness anchor or activation
-protocol. No real household data, key custody exercise, production installation
-or recovery is part of this artifact.
+Two child processes call `os.Exit(79)` without deferred cleanup: after completed
+staging and after a fully authenticated quarantine write before fixture acceptance.
+The parent inventories private plaintext remnants and verifies a new factory
+refuses the abandoned operation. This is **not** SIGKILL during SQLite I/O, a
+power-loss or filesystem-snapshot test, restart of a general inspector, a secure
+erasure experiment, or a cross-host recovery exercise. There is no automatic
+remnant scanning, credential activation or import. Cleanup applies only to owned
+disposable test artifacts. Linux execution, additional filesystems, real ENOSPC,
+CPU cancellation, measured peak memory, external age implementations, full hostile
+SQLite validation, production key custody and host/swap/core-dump policy remain
+unchecked. All production recovery, provenance, freshness and trust-transition
+gates stay open.
+
+**Local validation results (pre-publication):** the full synthetic selector passed after the helper correction
+(7.847 seconds). The final ordinary package run passed (43.255 seconds), and the
+final race package run passed (193.126 seconds), both with exactly the two explicit
+exclusions above and the optional companion-client self-skip. The earlier focused
+synthetic/backup/rollback run passed (12.390 seconds). `gofmt`, module verification,
+`go vet ./...`, `docker compose config -q`, and `git diff --check` passed. Local
+Markdown links, table structure, absence of embedded identities/private paths,
+and exclusion of age from the normal Hub dependency graph were checked.
+
+The final test volume had no entries remaining in its test/build scratch
+directories. It was detached and its owned encrypted image and validation
+directory removed with ordinary filesystem cleanup, without claiming secure
+erasure. No Docker image build, container start, production volume, real household
+or real recovery identity was used. Production Go files (including `backup.go`,
+CLI and storage), existing backup/rollback tests and the shared fixture are
+unchanged. At this pre-publication local validation snapshot, changes were
+uncommitted in the existing #239 worktree based on `a3e8e2d`; no push, PR update,
+merge or deployment had occurred. This records the local validation state, not
+the eventual publication outcome. Final commit/push to draft PR #8, remote
+readback and CI verification remain pending until the parent agent performs and
+records them; no publication commit SHA or CI result is claimed here.
