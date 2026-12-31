@@ -272,6 +272,8 @@ authenticated delivery, durable anti-rollback or browser enforcement evidence.
 
 ## Development
 
+See [Fizzy #245 local reporting and request model](docs/local-reporting-245.md) for test-only behavior and proposed privacy limits.
+
 GitHub Actions checks Go formatting, runs race tests and vet on pull requests and branch pushes, and validates Docker Compose and builds the Docker image on Linux.
 
 ```sh
