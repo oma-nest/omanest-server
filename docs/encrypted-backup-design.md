@@ -1,11 +1,12 @@
 # Encrypted backup and isolated clean-host recovery — #239 design
 
-**Status: local proposal; no encrypted backup or restore implementation.** This
-document leaves `hub backup <destination>` plaintext and unchanged. It adds no
+**Status: approved direction with open implementation gates; no encrypted backup
+or restore implementation.** This document leaves `hub backup <destination>`
+plaintext and unchanged. It adds no
 CLI, credential export, recovery kit, listener, installation or production
-activation path. Recommendations below require owner decisions; they are not
-selected defaults or implemented guarantees. This document is MIT licensed like
-the project.
+activation path. Mark's approval below selects the recovery direction, not a
+production feature or permission to implement the unresolved details. This
+document is MIT licensed like the project.
 
 The scope is an encrypted SQLite snapshot and a future, offline, inspect-only
 recovery exercise with fictional data. It addresses the recovery targets in
@@ -14,6 +15,35 @@ recovery exercise with fictional data. It addresses the recovery targets in
 [§8](../PLAN.md#8-delivery-plan-and-acceptance-criteria), without closing those
 release gates. It does not change policy schemas, client trust, account binding,
 HTTPS onboarding or enforcement.
+
+## Decision record — 2026-12-31
+
+Mark approved the following direction for #239:
+
+- **Recover data, not old trust.** Treat recovered settings as candidates for
+  review. Never reactivate the snapshot's parent key, sessions, setup codes,
+  invitations, device credentials or UID approvals.
+- Use an **offline age X25519 recovery identity**, kept off the Hub, with **two
+  separately protected offline copies and no escrow**. The Hub would hold only
+  the approved public recipient. Loss of all usable identity copies means loss
+  of access to the corresponding encrypted backups; there is no bypass.
+- Prefer the maintained **age streaming implementation**, without custom crypto.
+  Exact dependency/version, payload format and limits remain undecided.
+- Recovery starts in **isolated, inspect-only** quarantine. A later, separately
+  designed step requires explicit **parent re-claim**, new credentials, fresh
+  device enrollment, fresh UID approvals and policy review before use.
+- Use **no external freshness service in the first version**. Report freshness
+  as unverified; do not infer it from timestamps, successful decryption or
+  database revisions. There is **no one-click restore/start** path.
+
+**Separate unanswered question:** permission to use a plaintext SQLite
+`VACUUM INTO` staging file on encrypted local storage **timed out without an
+answer**. Timeout is not approval. The decisions above do not authorize staging,
+including silently treating encrypted storage as permission to write plaintext.
+The staging proposal below is blocked; snapshot extraction and inspection storage
+must be settled before an executable recovery slice that requires them is added.
+This continuation adds documentation only, with baseline synthetic regression
+checks; no real recovery identities, household data or credentials are used.
 
 ## Existing behavior and the freshness boundary
 
@@ -84,26 +114,29 @@ different, separately reviewed settings-export format.
 
 ## Proposed format and resource limits
 
-Prefer an established streaming format such as **age**, through its maintained
-Go implementation, over a home-grown AES-GCM container. No package is added or
-version selected here. Before implementation, review and pin the exact format
-and library version, supported platforms, interoperability vectors and resource
-behavior. This offline design is not a current dependency/security audit.
+The approved direction is **age streaming with native X25519 recipients**,
+through its maintained Go implementation, without custom cryptography. No
+package is added or version selected here. Before implementation, review and pin
+the exact format and library version, supported platforms, interoperability
+vectors and resource behavior. This offline design is not a current
+dependency/security audit.
 
 For an initial proposal, use one binary age stream with a small, strictly framed
 OmaNest payload inside the encryption. Do not add custom cryptography. Avoid
 archives, compression, filenames supplied by the payload, external references,
-executable plugins and automatic format fallback. Recommend native public-key
-recipients for the first supported profile; passphrase modes and their KDF cost
-and input handling need a separate owner decision and review.
+executable plugins and automatic format fallback. Passphrase encryption and other
+recipient modes are outside the approved first-version direction. How to protect
+the offline identity copies is still an operational decision; it is distinct
+from adding a passphrase mode to the backup format.
 
 The inner payload would contain a fixed magic value, independent backup format
 version `1`, bounded manifest length, manifest, and exactly one SQLite snapshot
 of the declared length. The manifest would include database schema version,
 producer version, snapshot byte length and digest, an opaque household identity,
-and capture time marked **informational only**. Any future authentication epoch
-reference needs an explicitly versioned schema after the anchor design is
-approved. Backup format, database schema, policy schema and policy/approval
+and capture time marked **informational only**. No external freshness anchor is
+selected for the first version. Any future trust-epoch field needs its own reviewed
+contract and must not turn a restored counter into proof of freshness.
+Backup format, database schema, policy schema and policy/approval
 revisions must remain distinct. Define the exact byte framing, manifest field
 types and digest algorithm in the implementation contract before accepting files.
 
@@ -113,8 +146,9 @@ authorization or schema migrations. Reject missing/unknown versions, duplicate
 manifest fields, unknown critical fields, inconsistent lengths/digests, trailing
 payloads and truncated streams; require one fully authenticated stream through
 its final marker and EOF. Do not expose or open partial plaintext in SQLite as
-successful output. Streaming decryption may write authenticated prefixes only to
-private quarantine until the **entire** artifact passes validation.
+successful output. If plaintext quarantine is later authorized, streaming
+decryption may write authenticated prefixes only there until the **entire**
+artifact passes validation. This is a proposed boundary, not storage approval.
 
 Recommended initial test-profile bounds, subject to owner approval and capacity
 tests: 16 KiB manifest, 64 KiB encryption header, at most four approved recipients,
@@ -134,7 +168,16 @@ single whole-file operation also encourages unbounded memory use. Reusing a
 nonce or accepting an authenticated prefix as a complete backup is unsafe.
 These are reasons to use a vetted container, not instructions to invent one.
 
-## Plaintext staging and publication proposal
+## Blocked plaintext staging and publication proposal
+
+**Not approved and not implemented.** The unanswered encrypted-storage staging
+question applies to the following proposed `VACUUM INTO` workflow. These steps
+describe what would need review if staging is explicitly accepted. They are not
+operator instructions. Age streaming does not itself stream a consistent SQLite
+snapshot out of the current backup function or remove plaintext from disk. Do
+not substitute an unreviewed snapshot mechanism or assume a memory-only path
+meets the proposed size/memory bounds. Inspection quarantine also needs an
+explicit plaintext-storage and cleanup contract.
 
 1. Require an explicitly selected existing source and a trusted private staging
    directory. Recommend the existing offline/stopped-Hub workflow initially.
@@ -182,8 +225,10 @@ dumping them. Do not automatically scan or delete arbitrary private directories.
 ## Proposed clean-host protocol: inspection only
 
 This is a future acceptance protocol, **not an implemented restore command or a
-test performed by this documentation change**. It must remain unable to promote
-a database into service while the owner gates below are open.
+test performed by this documentation change**. Its isolation and inspect-only
+boundary are approved; its storage, format and limits are unresolved. Inspection
+must remain unable to promote a database into service even after those gates
+close. Explicit parent re-claim is a separate future operation.
 
 1. Prepare an offline disposable host/VM with pre-provisioned, pinned tools; no
    network interface, production installation, mounted real household volume,
@@ -196,12 +241,14 @@ a database into service while the owner gates below are open.
    then separately exercise logout, session replacement, approval revocation,
    UID replacement, profile edit and device revocation. Preserve source fixtures
    for comparisons without printing credentials or household records. Include a
-   separate legacy pre-claim snapshot.
+   separate legacy pre-claim snapshot. Fixture snapshot creation that requires
+   new plaintext staging remains blocked by the unanswered storage decision.
 3. Transfer only synthetic encrypted artifacts and the test decryption identity
    via a separately controlled offline channel into the empty inspection
    environment. Verify it has no inherited household or freshness state. Wrong
    or missing identities must fail without prompting a fallback to plaintext.
-4. Decrypt into exclusive private quarantine with all limits enforced. Wait for
+4. After the quarantine storage contract is approved, decrypt into exclusive
+   private quarantine with all limits enforced. Wait for
    complete authentication/EOF; then validate framing, schema, lengths and digest.
    Malicious SQLite inspection is a future implementation gate: use process
    isolation and enforced byte, memory and time limits; open the file read-only,
@@ -241,43 +288,73 @@ open and require separate client/host evidence.
 | Oversized header/manifest/database, dishonest lengths, overflow, excessive recipients or work | Stop within fixed byte/memory/time bounds; retain no accepted candidate. |
 | Existing/symlink destination, hostile permissions/ACLs, concurrent publication, full disk, injected sync/close/unlink errors | Preserve source/existing destination; fail or explicitly report publication with uncertain durability; verify remnant handling. |
 | Valid snapshot A after later claim/logout/replacement/revocation/policy edit | Decryption may succeed; inspection must label freshness unverified and refuse activation. Reproduce the existing parent and binding rollback cases in separate synthetic handler tests. |
-| Wrong household, substituted producer, missing/mismatched/rolled-back external anchor, suspect clock | No automatic trust, migration, legacy fallback or activation. A new anchor derived solely from the candidate is not evidence of freshness. |
+| Wrong household, substituted producer, absent original host, suspect clock | No automatic trust, migration, legacy fallback or activation. The first version has no external freshness service; a counter derived solely from the candidate is not evidence of freshness. |
 
 The last two rows are authorization negatives, not expected decryption failures.
-Even the apparently newest snapshot stays inspect-only until an approved external
-trust/recovery policy can establish its authority. Before future activation work,
-write RED tests for those rejection boundaries, sibling isolation, stale ACKs and
-crash ordering. No new synthetic test is needed in this documentation change:
-the existing rollback tests already demonstrate the absent boundary.
+Even the apparently newest snapshot stays inspect-only. A future parent re-claim
+would establish new authority independently of the snapshot and import only
+explicitly reviewed data; it would not certify that data as the latest state.
+It cannot detect arbitrary rollback of the live Hub or preserve later revocations
+if an operator bypasses recovery and starts the old database directly. The current
+rollback tests therefore remain valid blockers, not tests to invert on paper.
 
-## Owner decision gates — all unresolved
+## Planned executable test matrix — not implemented
 
-Record an explicit answer, rationale and required verification for each gate in
-a follow-up design review. The conservative choices are recommendations, not
-authorization to implement them or add a production CLI.
+No new RED/GREEN slice is added in this continuation. The checked-in logic offers
+plaintext `backupHub`, normal Hub startup and authorization handlers; it has no
+encrypted payload parser, quarantine inspector or data-only import boundary.
+Calling `backupHub` for a new slice would require plaintext snapshot files;
+opening its result through normal startup preserves old trust. A test-only
+function returning "inspect-only" or clearing fixture credentials would test an
+invented model, not that missing boundary. No safe, useful behavior failure in
+the existing logic can be fixed by minimal test-only support within this scope.
 
-| Gate and precise owner question | Recommended conservative choice |
+When the relevant contracts are settled, write a failing Go test against the
+actual implementation boundary first, record a behavior assertion failure (not
+missing symbols or a compile typo), then add minimal support and rerun it. Use
+only fictional fixtures and ephemeral test identities, never persisted recovery
+identities or production credential restoration. The exact planned cases are:
+
+| Slice / fixture | Required assertions | Gate before execution |
+| --- | --- | --- |
+| Streaming format, small in-memory synthetic payload | Selected X25519 identity round-trips exact bytes; missing/wrong identity and plaintext input fail; every malformed/truncated/appended-stream case above rejects; no accepted output before final authentication and EOF; no secrets in errors. | Pin age dependency and framing; use library interoperability tests, no custom crypto. |
+| Framing and resource boundaries | For each approved byte/count bound test `limit-1`, `limit`, `limit+1`; accept valid in-bound input and reject excess, overflow, duplicate/unknown critical fields and dishonest lengths before unbounded allocation. Enforce measured peak memory and deadline, including reader cancellation. | Freeze field types, digest, lengths, byte/count/time limits and library buffering behavior. |
+| Synthetic SQLite inspection | Valid two-profile/two-device candidate yields only supported-format/integrity status, freshness unverified and no activation authority; empty/corrupt/foreign/unsupported schema, views/triggers and orphaned approvals fail without migration or source mutation. No listener, credential minting, enrollment or ACK. | Approve snapshot extraction/quarantine storage and isolated SQLite query policy. |
+| Historical candidate A after later changes | Separate cases: pre-claim legacy, logout, session replacement, UID-approval revoke, UID replacement, profile edit, device revoke. A may decrypt but stays inspect-only; no old parent key/session/setup code/invitation/device token or UID approval becomes usable. Missing original host and clock skew do not relax this. | Actual inspector boundary; current rollback tests remain unchanged baseline reproductions. |
+| Separate re-claim/import, future synthetic-only tests | Reject absent/aborted parent authorization; reviewed allowlisted data only; generate independent new authority; reject every old credential class, reset approval/enrollment/ACK trust, require fresh enrollment, UID approvals and policy review. Pre-claim legacy input must not enable the legacy HTTP key. Cancellation/restart never promotes a partial import. | Exact parent re-claim authority, import allowlist and atomic state machine; no implementation authorized here. |
+| Freshly enrolled synthetic devices after reviewed import | Each bearer reads/ACKs only its own assigned state despite supplied sibling IDs; sibling policy/approvals stay unchanged; stale policy edits and ACK revisions fail; approvals bind only to fresh enrollment and reviewed current revisions. | Separate re-claim/import contract implemented and tested; no sync or enforcement claim before these pass. |
+| Publication and restart failures | At snapshot creation, encryption write/finalize/close, file sync, no-replace publication, unlink and directory sync: inject cancellation, disk-full and errors; assert unchanged source/existing destination, no accepted partial candidate, and explicit post-publication uncertainty. Restart only the inspector in an isolated disposable volume; inventory remnants without claiming erasure. | Explicit staging approval, supported filesystems and cleanup/durability contract; never the normal household volume. |
+
+## Remaining implementation gates
+
+The approved direction above is settled; the following details are not. Record
+explicit answers and verification before implementing dependent work.
+
+| Open detail | Required decision / verification |
 | --- | --- |
-| **Format and limits:** May the first implementation support only a pinned native-recipient age profile and the proposed bounds? Which supported hosts/filesystems and maximum household size are required? | Start with one vetted streaming profile, no plugins/passphrase mode/compression, strict version rejection and measured limits. Review dependency behavior and interoperability before freezing the byte contract. |
-| **Custody and loss:** Who holds the recovery identity, how many independent offline copies exist, how are recipients authenticated, and what happens if every copy is lost? | Keep private identities off the Hub; verify the public recipient through a trusted operator channel; keep two separately protected offline copies and rehearse synthetic recovery. Explicitly accept that lost identities can make old backups unrecoverable; add no escrow or bypass implicitly. |
-| **Rotation and retention:** Who can add/remove recipients, when must rotation happen, which old identities/backups remain recoverable and for how long? | Require explicit recipient approval and rotation after suspected exposure; make new backups for new recipients and independently verify recovery before retiring old material. Removing a recipient or re-encrypting a file cannot revoke access to previously copied ciphertext/plaintext. Agree retention and deletion limits. |
-| **Publisher and device trust:** What authenticates the backup's source/household, and how does a recovered Hub establish new trust with existing clients? | Never equate age decryption with publisher provenance or parent approval. Review an independently provisioned provenance mechanism and client trust transition. Keep any signing identity separate from encryption keys and outside the Hub; do not add signing keys to the backup or builder. No automatic trust-on-first-use from restored bytes. |
-| **Durable freshness:** Where do claim status and authentication generation live outside the restorable database, who can update them, and how do they survive complete host loss without rollback? | Require an independently protected freshness authority with serialized claim/session/device/approval transitions, explicit backup exclusion, crash ordering and mismatch rejection. A sibling file on the same rolled-back volume is insufficient. Do not choose hardware, remote service or offline custody without owner approval; if the authority is unavailable, remain inspect-only. |
-| **Recovery activation and migration:** If that authority is lost, may the owner deliberately establish a new trust epoch, and exactly which state may be imported? How are legitimate unclaimed legacy households migrated? | Prefer an explicit offline owner-authorized recovery ceremony: import reviewed settings only, replace parent authentication material, invalidate all old sessions/setup codes/invitations/device credentials, require fresh enrollment and UID approval, and review old policy before use. This needs a new design; clearing one session row is insufficient, and rejecting every legacy database breaks legitimate migration. Never mutate credentials merely on ordinary CLI open. |
-| **Compromise, staging and operations:** Is plaintext staging on encrypted local storage acceptable, who handles remnants, and which incident requires credential and trust replacement? | Treat source/inspection-host or backup-key compromise as potential exposure of all decryptable snapshots. Distinguish rotating encryption identities from replacing parent/device authentication and signing/TLS trust. Plan both where affected, with offline client recovery independent of the old Hub. Approve a cleanup/retention policy and filesystem crash tests before production use. |
+| **Plaintext staging — unanswered, not approved** | Is SQLite `VACUUM INTO` staging on encrypted local storage acceptable? Specify allowed hosts/storage, sidecars, swap/core dumps, quarantine, remnant handling and cleanup ownership. An elapsed timeout supplies no answer. |
+| **Exact format and limits** | Pin age library/version and supported X25519 profile; freeze inner framing, manifest fields/digest, schema compatibility, EOF/trailing-input rules and measured resource limits. All numeric bounds above are proposals, including recipient count; two identity copies do not mean two recipients. No network/dependency audit was performed here. |
+| **Custody operations, rotation and retention** | Name identity custodians, authenticate public recipients, protect and independently check both offline copies, and define rotation/retention and loss/compromise handling. No escrow remains the approved direction. Removing a recipient cannot revoke previously copied ciphertext/plaintext. Identity or source/inspection-host compromise can expose decryptable snapshots; rotating encryption identities does not replace parent/device credentials or signing/TLS trust. |
+| **Provenance and parent re-claim** | Determine how the parent independently identifies the intended household/artifact and authorizes new trust. Decryption proves neither publisher identity nor parent authority. Specify the settings import allowlist, exclusion of all old credential/approval state, legacy handling and interruption-safe review/re-claim ordering. Do not add Hub signing keys or silently clear sessions on ordinary CLI open. |
+| **Client trust transition and policy review** | Specify new Hub identity/credential establishment, protected parent recovery on each client, fresh enrollment and UID approval, revision/ACK reset semantics and explicit policy review. Old clients must not automatically reconnect using restored trust. Keep Hub-independent client recovery a separate acceptance gate. |
+| **Freshness limitation** | No external freshness service for version one. Define the operator acknowledgement that data may be stale or substituted; re-claim creates new authority, not proof of latest data. Direct whole-database rollback remains unprotected. Any later freshness authority needs a separate design and approval. |
 
-No database-only fix can supply these decisions. Stop at inspection until their
-interaction, including recovery without the original host and clients holding
-old trust, has been approved and tested.
+Do not implement an encrypted-export/restore CLI or activate a candidate as part
+of this continuation. There is no one-click restore/start, even after successful
+inspection. A future implementation must satisfy the separate re-claim contract
+before any reviewed settings become active under new trust.
 
 ## Evidence limits for this artifact
 
-This proposal is based on the checked-in backup/restore tests and README at base
-`540d9b5`, plus PLAN §§3, 7 and 8. The shared project policy fixture is not present
-in this worktree; it was not fetched or read outside the worktree. No policy
-contract is changed. No dependency or external specification was fetched.
+The original proposal used the checked-in backup/restore tests and README at
+base `540d9b5`, plus PLAN §§3, 7 and 8. This continuation reviewed those files,
+`AGENTS.md`, the local #239 commit `d33c4ba`, and the shared project fixture at
+`../omanest/examples/shared-device.json` with `../omanest/docs/shared-computer.md`.
+The local PR #8 branch diff against cached `origin/main` contains only README
+and this design; remote PR metadata was not queried under the no-network rule.
+No policy contract changed. No dependency or external specification was fetched.
 
-Local validation on 2026-12-31, using Go 1.27.5 on Darwin/ARM64:
+Continuation validation on 2026-12-31, using Go 1.27.5 on Darwin/ARM64:
 
 ```sh
 go test ./... -run 'Test(ParentRestoreRollbackProductionBlocker|BindingsRestoreRollbackProductionBlocker|Backup.*)$' -count=1 -timeout=180s -v
@@ -287,21 +364,34 @@ docker compose config -q
 git diff --check
 ```
 
-All listed checks passed. Go commands ran with `GOPROXY=off`, `GOSUMDB=off`,
-`GOTOOLCHAIN=local` and `GOTELEMETRY=off`; `OMANEST_CLI_TEST` and
-`OMANEST_238_CLIENT_BIN` were unset. `TMPDIR`, `GOTMPDIR` and `GOCACHE` pointed into
-private disposable validation storage within this worktree. The focused run
-passed all seven parent/binding rollback cases and the existing backup tests.
-Local document links and whitespace were checked, including the new untracked
-document. No Go file changed, so no `gofmt` or new RED test was needed.
+All listed checks passed (exit 0). The focused run passed in 4.131 seconds and
+the filtered package run in 27.762 seconds. Go commands ran with `GOPROXY=off`,
+`GONOPROXY=none`, `GOSUMDB=off`, `GOTOOLCHAIN=local` and `GOTELEMETRY=off`;
+`OMANEST_CLI_TEST`, `OMANEST_238_CLIENT_BIN`, `OMANEST_DATA`,
+`OMANEST_236_TEST_BACKUP` and `GOFLAGS` were unset in the validation process.
+`TMPDIR`, `GOTMPDIR` and `GOCACHE` pointed into private disposable validation
+storage within this worktree, removed after the commands completed. The focused
+run passed all seven parent/binding rollback cases and the existing backup tests,
+including the existing sibling-policy isolation and stale/current ACK checks.
+These unchanged tests create only synthetic plaintext snapshots and credentials
+to characterize the current backup; they do not implement or approve staging
+for a new encrypted-export/recovery path. No real keys or household data were
+read or written. Local document links, table column counts and whitespace were
+checked. No Go file changed; `gofmt` is not applicable. There is no new RED/GREEN
+claim: the reason for deferring an executable slice and its planned test matrix
+are recorded above.
 
 **The package run was filtered, not the full unfiltered suite.** TLS pairing and
 client integration tests were excluded because they open network listeners;
 historical migration and its scratch-directory integration test were excluded
 because they create storage outside this worktree. The scratch ownership unit
 test remained enabled. These exclusions preserve this task's no-network and
-single-worktree constraints. No Docker build, container start or restart-volume
-exercise was performed; Compose validation checks configuration only.
+single-worktree write scope. No Docker build, container start or restart-volume
+exercise was performed; Compose validation checks configuration only. No network
+access, commit, push or PR operation was performed. Only `README.md` and
+`docs/encrypted-backup-design.md` changed on the existing
+`feat/encrypted-backup-design-239` branch/worktree; `backup.go`, the CLI and all
+tests are unchanged.
 
 Existing passing tests do not validate the proposed encrypted format, staging
 cleanup after a crash, clean-host exercise, freshness anchor or activation

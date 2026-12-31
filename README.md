@@ -146,13 +146,19 @@ The command uses a SQLite-native snapshot, starts no HTTP server and makes no ne
 **The backup is unencrypted and contains the parent key and household data. Protect it as a secret.** Keep it out of repositories, logs, issues and shared or cloud-synced directories. This is a local preview backup command, not a production recovery flow. Restoration is tested using isolated temporary copies; there is no restore CLI, encrypted backup or recovery kit yet. The preview remains loopback-only.
 
 The [encrypted backup and isolated clean-host recovery design](docs/encrypted-backup-design.md)
-is a proposal with unresolved owner decisions and a future inspect-only test
-protocol. It leaves this plaintext backup command unchanged; encryption would
-not prevent replay of an old valid backup or preserve later revocations.
+records Mark's approved direction: recover reviewed data under new trust, use an
+offline age X25519 identity with two separately protected offline copies and no
+escrow, and keep recovery isolated and inspect-only before explicit parent
+re-claim, new credentials, fresh device enrollment, UID approvals and policy
+review. There is no external freshness service in version one and no one-click
+restore/start. **Plaintext SQLite staging on encrypted storage remains unanswered
+and unapproved**; exact format and limits are also open. This is design only and
+leaves the plaintext backup command unchanged. Encryption would not prevent
+replay of an old valid backup or preserve later revocations.
 
 **UNRESOLVED PRODUCTION BLOCKER — database restore rollback is not protected. Restoring an old database without `parent_access` re-enables the legacy HTTP parent bearer. Restoring a snapshot containing a still-unexpired session can reverse logout or session replacement and make that bearer valid again. Restart persistence is not backup rollback protection. Do not use this preview in production or serve a restored database as though later revocations still apply.**
 
-`TestParentRestoreRollbackProductionBlocker` reproduces all three cases using actual backup files restored into separate temporary directories, preserving the old household bytes. Its passing result confirms the vulnerability, not a security guarantee. A database-only flag or revision rolls back with the backup. Rejecting every database without `parent_access` would also reject legitimate unclaimed legacy households; clearing sessions whenever any CLI opens the database would break the current login/logout flow. Work on a restore fix is stopped pending an approved durable freshness anchor and migration/recovery design: keep claim status and an authentication generation outside the restorable household database, serialize transitions against it, and fail closed on missing, mismatched or rolled-back freshness state. Its storage, crash ordering, backup exclusion and deliberate migration of existing households must be agreed before implementation. No such anchor or restore protection is implemented here.
+`TestParentRestoreRollbackProductionBlocker` reproduces all three cases using actual backup files restored into separate temporary directories, preserving the old household bytes. Its passing result confirms the vulnerability, not a security guarantee. A database-only flag or revision rolls back with the backup. Rejecting every database without `parent_access` would also reject legitimate unclaimed legacy households; clearing sessions whenever any CLI opens the database would break the current login/logout flow. The #239 direction now selects data recovery with explicit new trust instead of requiring an external freshness service for the first version. The exact import, re-claim, storage and interruption-handling contracts remain open. Re-claim would not certify that recovered settings are current or protect an operator who starts an old database directly. No freshness anchor, encrypted recovery or restore protection is implemented here; these rollback tests remain unchanged.
 
 Success requires syncing the snapshot bytes, publishing without overwriting, removing the temporary name and syncing the parent directory. If finalization fails after publication, the command reports failure and retains the destination with uncertain crash durability. Preserve that file and retry with a new destination filename.
 
