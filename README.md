@@ -153,6 +153,10 @@ Success requires syncing the snapshot bytes, publishing without overwriting, rem
 
 ## Local API
 
+The [local-only v2 trust and pairing contract](docs/local-pairing-v2.md) records
+the #237 server tests and their limits. Its in-process TLS fixture does not enable
+HTTPS in the Hub or change the loopback HTTP preview or schema-1 policy.
+
 Use JSON bodies and `Authorization: Bearer <credential>` for parent calls: the legacy key only while unclaimed, or a valid unexpired session after claim. The old key cannot authorize any parent HTTP route once claimed. Device calls require the device token instead. Do not log credentials.
 
 | Method and path | Access | Behavior |
