@@ -173,6 +173,87 @@ Use JSON bodies and `Authorization: Bearer <credential>` for parent calls: the l
 
 To edit, include the existing `id` and current `revision` with the full writable fields. A stale edit returns 409. The client should fetch the latest snapshot on reconnect instead of replaying old pause commands. Device revision numbers are independent of profile revision numbers.
 
+## Fizzy #238: approved-only website-mode wire preview
+
+`GET /api/policy?format=website-mode-v1` uses the same device bearer authentication
+and assigned-profile snapshot as plain `/api/policy`. It returns this additive
+JSON envelope (the abbreviated policy below is illustrative):
+
+```json
+{"wireVersion":1,"websiteMode":"approved-only","policy":{"schemaVersion":1,"deviceId":"synthetic-device","revision":3,"profiles":[]}}
+```
+
+The actual `policy` contains the device's complete assigned profiles. `wireVersion`
+versions this envelope; `policy.schemaVersion` versions the existing policy shape;
+`policy.revision` and each profile's `revision` count edits. None are interchangeable.
+The single supported mode, `approved-only`, applies to each profile's existing
+`allowedHosts` list. An empty list means no approved host entries. Host entries
+are lowercase hostnames, not URLs, wildcards or a blocklist. This preview records
+desired rules only. Host/subdomain matching, redirect checks and managed-browser
+enforcement are not implemented or verified here.
+
+Compatibility boundary: plain `/api/policy` retains its exact schema-1 field set.
+The new envelope is an opt-in, read-only projection; initialization and reads do
+not migrate or rewrite household data, revisions, approvals or credentials. Parent
+profile edits still accept `allowedHosts`; they reject `websiteMode` as unknown.
+Negotiated policy requests with any query other than the exact selector above
+return 400, including an extra supplied device ID. Legacy requests without a
+`format` selector still ignore supplied IDs and scope policy to the bearer.
+Malformed query encoding is rejected. Fetch and ACK identity comes only from the bearer;
+ACK retains its existing current-revision-only contract. ACK is not enforcement.
+
+The companion client's opt-in `sync-website-mode` command explicitly requests and validates this envelope, then
+stores its unchanged schema-1 `policy` body. Missing/unknown envelope versions,
+unsupported modes or a legacy response to the negotiated request are rejected;
+there is no automatic downgrade. Existing cached policies remain readable and
+are not rewritten merely by opening them. Older clients can still request plain
+schema 1. Default client enrollment, `sync`, `watch` and `account-preview` still
+use plain schema 1; only `sync-website-mode` requires a Hub supporting the envelope.
+The selection is per invocation, not a persisted enrollment setting. No request
+to the negotiated endpoint falls back to plain policy on failure.
+
+Blocked-sites mode, schedules and grants remain deferred. A mode that changes the
+meaning of existing rules needs a separately versioned policy/cache migration,
+explicit legacy-client behavior and signed-contract review. This slice changes no
+strict signed verifier, canonical signing fixtures, service probe or account binding.
+The shared project fixture and replicated `PLAN.md` are unchanged. Tests cover
+serialization, stale edits/ACKs, device and sibling isolation, latest resumed rules
+and unchanged household bytes across reads and reopen. No enforcement is claimed.
+
+### Local cross-worktree verification
+
+Build the companion client from the intended worktree, then run the opt-in test:
+
+```sh
+# In the companion client worktree:
+cargo build -p omanest-cli --locked
+# In this Hub worktree, substitute the absolute path to that built binary:
+OMANEST_238_CLIENT_BIN=/absolute/path/to/omanest-client-238/target/debug/omanest \
+  go test -race ./... -run TestWebsiteMode -count=1 -timeout=90s -v
+```
+
+`TestWebsiteModeClientIntegration` starts this worktree's actual Hub handler on
+an ephemeral `127.0.0.1` listener with a private disposable SQLite database and
+fictional profiles. Each CLI invocation has a ten-second timeout. It verifies
+legacy enrollment/default sync, opt-in negotiated requests, two intervening edits
+converging to the latest resumed policy, empty approved-host lists, unchanged
+sibling profile/device snapshots, unchanged state schema, repeat reads and
+revocation cleanup. It records only methods/paths and asserts no ACK or fallback.
+It skips unless the binary path is explicitly set. The Rust rejection tests use
+separate synthetic HTTP fixtures for malformed envelopes, foreign device IDs,
+stale/conflicting revisions and auth/transport errors; those cases do not claim
+the real Hub emitted malformed policies.
+
+Local evidence (2026-12-31): the client opt-in test first failed for the missing
+method; this integration first failed on the missing CLI command. A serialization
+regression test first failed because the partial wrapper changed the unversioned
+JSON field order; the original map encoding is now preserved byte-for-byte.
+The full Go suite also caught the partial wrapper rejecting legacy supplied-ID
+queries; the existing bearer-scoping contract is now preserved. The focused Go
+tests and the three client website-mode tests then passed.
+These are local HTTP/cache checks, not Docker deployment, restart-volume testing,
+authenticated delivery, durable anti-rollback or browser enforcement evidence.
+
 ## Development
 
 GitHub Actions checks Go formatting, runs race tests and vet on pull requests and branch pushes, and validates Docker Compose and builds the Docker image on Linux.

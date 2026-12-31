@@ -177,7 +177,7 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					profiles = append(profiles, p)
 				}
 			}
-			reply(w, 200, map[string]any{"schemaVersion": 1, "deviceId": client.ID, "revision": client.Revision, "profiles": profiles})
+			replyPolicy(w, r, client, profiles)
 			return
 		}
 	}
