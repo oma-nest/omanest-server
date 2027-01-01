@@ -36,6 +36,8 @@ def build_manifest(directory, version_info, source_sha, go_version, run_id, run_
     return {
         "schemaVersion": 1,
         "component": "omanest-server",
+        "signed": False,
+        "release": False,
         "version": version,
         "sourceSha": source_sha,
         "goVersion": go_version,

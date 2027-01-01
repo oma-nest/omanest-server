@@ -54,7 +54,14 @@ The upload contains only:
 - `omanest-server-linux-arm64`
 - `manifest.json`: manifest schema version, component, server version, full source
   SHA, exact Go version, positive JSON integers `runId` and `runAttempt`, and
-  each binary's filename, OS, architecture and SHA256.
+  each binary's filename, OS, architecture and SHA256. Schema 1 also requires
+  `signed: false` and `release: false`, always JSON booleans.
+
+The helper sets both boundary fields to literal `False` before JSON encoding.
+There are no `signed`/`release` function parameters or CLI flags; attempted flags
+are rejected without emitting a manifest. Extra fields in input version metadata
+cannot override these constants. These fields describe the candidate's status;
+they do not authenticate the unsigned manifest.
 
 The manifest helper rejects missing/empty binaries and a version/source mismatch.
 It hashes actual bytes in bounded 64 KiB chunks using Python 3.9-compatible
@@ -75,8 +82,13 @@ This workflow builds no Docker image, publishes no image/tag/GitHub Release,
 performs no signing or deployment, references no configured secrets, and uses no
 Docker socket, signing key, environment or household data. The platform's ordinary
 read-only checkout token and artifact service remain necessary to run Actions.
-The existing `ci.yml` and Dockerfile are unchanged; existing CI separately includes
-Docker validation/build steps. This change makes no production recovery or
+The separate `ci.yml` runs a `candidate-manifest` job on pull requests and branch
+pushes with Python 3.9, SHA-pinned checkout/setup-python actions, `contents: read`,
+and no persisted checkout credentials. Its actual test command is
+`python -B -m unittest discover -s scripts -p 'test_candidate_manifest.py' -v`.
+It uses only the standard library and synthetic temporary files, with no configured
+secrets, upload, publishing, signing or deployment steps. The existing Go/Docker
+job and Dockerfile are unchanged. This change makes no production recovery or
 enforcement claim and does not resolve any documented restore rollback blocker.
 
 ## Historical verification: original implementation pass
@@ -161,7 +173,7 @@ Interpreter checks in this session (`command -v python3` and each interpreter's
 
 | Invocation | Path | Version |
 | --- | --- | --- |
-| `python3` | `/opt/homebrew/bin/python3` | 3.15.3 |
+| `python3` | Locally resolved interpreter (installation path omitted) | 3.15.3 |
 | `/usr/bin/python3` | `/usr/bin/python3` | 3.9.6 |
 | `python3.11` | Locally resolved interpreter (home-local path omitted) | 3.11.15 |
 
@@ -202,7 +214,7 @@ Final commands and results from this review session:
 
 | Command/check | Result |
 | --- | --- |
-| `python3 -B -m unittest discover -s scripts -p 'test_*.py' -v` | All 13 passed on `/opt/homebrew/bin/python3` 3.15.3 |
+| `python3 -B -m unittest discover -s scripts -p 'test_*.py' -v` | All 13 passed on the locally resolved Python 3.15.3 |
 | `/usr/bin/python3 -B -m unittest discover -s scripts -p 'test_*.py' -v` | All 13 passed on 3.9.6 |
 | `python3.11 -B -m unittest discover -s scripts -p 'test_*.py' -v` | All 13 passed on 3.11.15 |
 | Isolated local scratch actionlint executable with `-version` | Existing scratch binary reports v1.7.7; nothing installed |
@@ -223,3 +235,42 @@ release or deployment was run. Hosted CI, hosted Linux tests and artifact upload
 remain unrun; no clean merged build is claimed. At the time of this review pass,
 the work remained local: no commits, pushes or PRs had been made, and no subagents
 were used.
+
+## Release-boundary blocker verification (2027-01-01)
+
+This local follow-up started clean on `feat/preview-candidate-version-249` at
+`5da723c27e09bd06bbb5ab842acfb8190f098eb5`. It changed only the manifest helper,
+its tests, PR CI and documentation. The shared fictional policy fixture was read
+from upstream; no policy or Go source was changed.
+
+Before implementation, the updated Python 3.9.6 suite ran 17 tests and failed
+with ten assertions: eight CLI subtests for the missing JSON booleans, the exact
+manifest schema assertion, and the missing PR CI job. After implementation, the
+same 17 tests passed. CLI subprocesses use the test interpreter and parse actual
+stdout JSON; both fields must be the boolean `false`, including when version
+metadata supplies either or both as `true`. CLI flags and helper keyword overrides
+are rejected. PR CI assertions check the trigger, job, permissions, action pins,
+Python version and actual test command.
+
+All checks below passed locally on macOS arm64. Python and Go test commands
+used `TMPDIR` set to a private scratch root (operator-specific path omitted);
+Go test/vet commands used `GOTOOLCHAIN=go1.26.12`. The actionlint row describes
+the historical invocation with its executable path omitted.
+
+| Command | Result |
+| --- | --- |
+| `/usr/bin/python3 -B -m unittest discover -s scripts -p 'test_candidate_manifest.py' -v` | RED as above, then all 17 GREEN on Python 3.9.6 |
+| `go test -run '^TestVersion' -count=1 -v .` | All three version tests passed, including the linked binary |
+| `go test ./...` | Both packages passed |
+| `go vet ./...` | Passed without diagnostics |
+| `gofmt -l .` | No unformatted Go files |
+| `docker compose config -q` | Passed |
+| Actionlint executable in the private scratch root, invoked with `.github/workflows/ci.yml .github/workflows/preview-candidate.yml` | v1.7.7 passed without diagnostics |
+| `git diff --check` | Passed |
+
+Actionlint was built in that scratch directory with its module/build caches also
+there. The setup-python v6.1.0 SHA was checked using upstream `git ls-remote`.
+The candidate publishing workflow is unchanged. Hosted CI, race tests, Docker
+build/restart tests and deployment were not run in this follow-up. At verification
+time, no commits, pushes, PRs, tags, signing, public releases or external state
+changes had been made during that follow-up.

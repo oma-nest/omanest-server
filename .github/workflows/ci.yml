@@ -9,6 +9,21 @@ permissions:
   contents: read
 
 jobs:
+  candidate-manifest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: "3.9"
+      - name: Test candidate manifest
+        run: python -B -m unittest discover -s scripts -p 'test_candidate_manifest.py' -v
+
   test:
     runs-on: ${{ matrix.os }}
     strategy:

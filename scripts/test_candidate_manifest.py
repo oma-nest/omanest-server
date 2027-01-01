@@ -81,6 +81,37 @@ class CandidateManifestTest(unittest.TestCase):
         self.assertIs(type(manifest["runId"]), int)
         self.assertIs(type(manifest["runAttempt"]), int)
 
+    def test_cli_emits_fixed_nonrelease_booleans(self):
+        for supplied in ({}, {"signed": True}, {"release": True},
+                         {"signed": True, "release": True}):
+            with self.subTest(version_fields=supplied):
+                self.version = {"version": "0.1.0-preview", "sourceSha": self.sha, **supplied}
+                result = self.run_cli("--run-id", "1", "--run-attempt", "1")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                manifest = json.loads(result.stdout)
+                for field in ("signed", "release"):
+                    with self.subTest(field=field):
+                        self.assertIs(manifest.get(field), False)
+
+    def test_cli_rejects_nonrelease_overrides(self):
+        for flag in ("--signed", "--release"):
+            for arguments in ((flag,), (flag, "true"), (f"{flag}=true",)):
+                with self.subTest(arguments=arguments):
+                    result = self.run_cli("--run-id", "1", "--run-attempt", "1", *arguments)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("unrecognized arguments", result.stderr)
+                    self.assertIn(flag, result.stderr)
+
+    def test_helper_rejects_nonrelease_overrides(self):
+        for field in ("signed", "release"):
+            with self.subTest(field=field), self.assertRaisesRegex(TypeError, field):
+                build_manifest(
+                    self.directory, self.version, self.sha, "go1.26.12", 1, 1,
+                    **{field: True},
+                )
+
     def test_cli_requires_explicit_run_arguments(self):
         for arguments, missing in (
             ((), ("--run-id", "--run-attempt")),
@@ -115,6 +146,8 @@ class CandidateManifestTest(unittest.TestCase):
         self.assertEqual(result, {
             "schemaVersion": 1,
             "component": "omanest-server",
+            "signed": False,
+            "release": False,
             "version": "0.1.0-preview",
             "sourceSha": self.sha,
             "goVersion": "go1.26.12",
@@ -195,6 +228,23 @@ class CandidateManifestTest(unittest.TestCase):
 
 
 class CandidateWorkflowTest(unittest.TestCase):
+    def test_pr_ci_runs_manifest_tests(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        self.assertIn("\non:\n  pull_request:\n", workflow)
+        self.assertIn("\n  candidate-manifest:\n", workflow)
+        job = workflow.split("\n  candidate-manifest:\n", 1)[1].split("\n  test:\n", 1)[0]
+        self.assertIn("    permissions:\n      contents: read\n", job)
+        self.assertNotIn("    if:", job)
+        self.assertRegex(job, r"uses: actions/checkout@[0-9a-f]{40}\b")
+        self.assertIn("persist-credentials: false", job)
+        self.assertRegex(job, r"uses: actions/setup-python@[0-9a-f]{40}\b")
+        self.assertIn('python-version: "3.9"', job)
+        self.assertIn(
+            "run: python -B -m unittest discover -s scripts -p 'test_candidate_manifest.py' -v",
+            job,
+        )
+        self.assertNotIn("secrets.", job)
+
     def test_workflow_passes_run_arguments(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/preview-candidate.yml").read_text()
         invocation = workflow.split("python3 -B scripts/candidate_manifest.py", 1)[1]

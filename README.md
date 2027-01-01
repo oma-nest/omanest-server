@@ -284,13 +284,19 @@ runtime and HTTP API are unchanged.
 The separate [Fizzy #249 server candidate workflow](docs/preview-candidate-249.md)
 is restricted to pushes to this upstream repository's `main`. After Go tests,
 race tests and vet, it cross-builds unsigned Linux amd64/arm64 binaries and a JSON
-checksum manifest, retained as CI artifacts for seven days. This is a preview
+checksum manifest with fixed JSON booleans `signed: false` and `release: false`,
+retained as CI artifacts for seven days. This is a preview
 candidate build, not a release or deployment. Hosted execution has not yet been
 verified for this change.
 
 GitHub Actions checks Go formatting, runs race tests and vet on pull requests and branch pushes, and validates Docker Compose and builds the Docker image on Linux.
+A separate read-only job runs the standard-library candidate manifest tests on
+Python 3.9 for both pull requests and branch pushes, using SHA-pinned actions.
+The manifest helper requires Python 3.9 or newer; its unsigned/nonrelease fields
+cannot be overridden through CLI flags or input version metadata.
 
 ```sh
+python3 -B -m unittest discover -s scripts -p 'test_candidate_manifest.py' -v
 go test -race ./...
 go vet ./...
 docker compose config -q
