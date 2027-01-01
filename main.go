@@ -42,6 +42,15 @@ func servePage(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		if len(os.Args) != 2 {
+			log.Fatal("usage: hub --version")
+		}
+		if err := writeVersion(os.Stdout); err != nil {
+			log.Fatal("cannot write server version")
+		}
+		return
+	}
 	dir := os.Getenv("OMANEST_DATA")
 	if dir == "" {
 		dir = "data"
@@ -79,7 +88,7 @@ func main() {
 		return
 	}
 	if len(os.Args) != 1 {
-		log.Fatal("usage: hub [key | setup-code | claim <time-zone> | login | logout | backup <destination>]")
+		log.Fatal("usage: hub [--version | key | setup-code | claim <time-zone> | login | logout | backup <destination>]")
 	}
 	addr := os.Getenv("OMANEST_LISTEN")
 	if addr == "" {
