@@ -1,0 +1,88 @@
+name: Server preview candidate
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'oma-nest/omanest-server' &&
+      github.event.repository.fork == false &&
+      github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the exact main push
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          # Historical migration regression tests need the pinned old commit.
+          fetch-depth: 0
+      - name: Set up the exact module toolchain
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+      - name: Verify source and toolchain
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          required_go=$(awk '$1 == "go" {print $2}' go.mod)
+          test "$(go env GOVERSION)" = "go$required_go"
+          go version
+          go mod download
+          go mod verify
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+      - name: Test
+        run: go test ./...
+      - name: Test with race detector
+        run: go test -race ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Test manifest generation
+        run: python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Cross-build unsigned Linux candidates
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          candidate_dir="$RUNNER_TEMP/omanest-server-candidate"
+          mkdir "$candidate_dir"
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
+              -ldflags "-X main.buildSourceSHA=$GITHUB_SHA" \
+              -o "$candidate_dir/omanest-server-linux-$arch" .
+          done
+          version_json=$("$candidate_dir/omanest-server-linux-amd64" --version)
+          python3 -B scripts/candidate_manifest.py \
+            --directory "$candidate_dir" \
+            --version-json "$version_json" \
+            --source-sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --go-version "$(go env GOVERSION)" > "$candidate_dir/manifest.json"
+      - name: Upload short-lived CI artifacts
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: omanest-server-preview-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/omanest-server-candidate/omanest-server-linux-amd64
+            ${{ runner.temp }}/omanest-server-candidate/omanest-server-linux-arm64
+            ${{ runner.temp }}/omanest-server-candidate/manifest.json
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false

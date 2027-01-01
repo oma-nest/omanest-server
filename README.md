@@ -274,6 +274,20 @@ authenticated delivery, durable anti-rollback or browser enforcement evidence.
 
 See [Fizzy #245 local reporting and request model](docs/local-reporting-245.md) for test-only behavior and proposed privacy limits.
 
+`hub --version` prints JSON containing the independent server preview version
+(`0.1.0-preview`) and `sourceSha`, then exits without opening storage or a listener.
+Ordinary local builds report `"sourceSha":"unknown"`; candidate CI injects the full
+checked-out commit. There is no build timestamp. Server versioning is independent
+of client versions, policy schemas and policy/profile revisions; the default
+runtime and HTTP API are unchanged.
+
+The separate [Fizzy #249 server candidate workflow](docs/preview-candidate-249.md)
+is restricted to pushes to this upstream repository's `main`. After Go tests,
+race tests and vet, it cross-builds unsigned Linux amd64/arm64 binaries and a JSON
+checksum manifest, retained as CI artifacts for seven days. This is a preview
+candidate build, not a release or deployment. Hosted execution has not yet been
+verified for this change.
+
 GitHub Actions checks Go formatting, runs race tests and vet on pull requests and branch pushes, and validates Docker Compose and builds the Docker image on Linux.
 
 ```sh
